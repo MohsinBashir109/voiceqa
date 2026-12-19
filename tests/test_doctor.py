@@ -87,7 +87,7 @@ def test_run_checks_covers_every_check(tmp_path: Path, monkeypatch: pytest.Monke
     names = [c.name for c in checks]
     assert names[:5] == ["Python", "uv", "Playwright", "Chrome for Testing", "Test browser"]
     assert names[-2:] == ["Project profile", "E2E command"]
-    assert len(checks) == 9
+    assert len(checks) == 10
 
 
 def test_format_table_shows_fix_lines() -> None:
