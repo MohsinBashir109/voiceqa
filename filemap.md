@@ -64,3 +64,5 @@ examples/shop/README.md — how to run the shop, its e2e and its bugs
 src/voiceqa/bugs/report.py — BugReport model (strict), to_markdown, read_title, BugError
 src/voiceqa/bugs/sinks.py — markdown sink (always; redacted, no overwrite, symlink refusal), gh and command sinks; post only with confirmed=True
 tests/test_bugs.py — sinks with fake subprocess: redaction, no overwrite, symlinks, dry-run argv, confirmation, placeholder injection
+src/voiceqa/checks/apimode.py — API mode: filter, pagination, sort, data shown, cross-screen totals over captured calls; walk_pages; load_api
+tests/test_apimode.py — API mode rules offline (pass and fail); live: shop with planted filter, pagination and mixed-category bugs

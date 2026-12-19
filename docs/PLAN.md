@@ -16,7 +16,7 @@ here so a resumed session can continue. Spec: `docs/SPEC.md`. Test bed: `docs/pr
 | 7 | Run store and evidence folders | Careful | 3 | done |
 | 8 | Read-only database access | Careful | 6 | done |
 | 9 | Consistency check (API, screen, database) | Careful | 7, 8 | todo |
-| 10 | API mode checks | Careful | 7 | todo |
+| 10 | API mode checks | Careful | 7 | done |
 | 11 | Rules catalog | Careful | 9 | todo |
 | 12 | UI and navigation checks | Careful | 7 | todo |
 | 13 | Known answers | Careful | 9 | todo |
