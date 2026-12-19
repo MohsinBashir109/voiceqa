@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from voiceqa import chrome
+from voiceqa import chrome, db
 
 Status = Literal["ok", "warn", "fail"]
 
@@ -112,6 +112,7 @@ def run_checks(cwd: Path | None = None, browser_profile: Path = chrome.PROFILE_D
         check_test_browser(browser_profile, chrome.find_running),
         *check_drivers(),
         check_profile(cwd or Path.cwd()),
+        *db.check_database(cwd or Path.cwd()),
     ]
 
 

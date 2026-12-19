@@ -45,3 +45,5 @@ docs/spike-chrome.md — task 3 findings: why Chrome for Testing, capture detail
 docs/freefall-study.md — how Freefall is built and what voiceqa adopts with Claude as the brain
 src/voiceqa/store.py — run folders (.voiceqa/runs/<id>/) and the SQLite index; redacted writes, symlink refusal, prune
 tests/test_store.py — run folder layout, planted-secret scan, index, prune, symlink refusal
+src/voiceqa/db.py — the only app-database connection: single-read parser, read-only transactions, loopback allow-list, limits, redacted errors
+tests/test_db.py — SQLite reads; writes refused by parser and database; hosts, schema, limits; live Postgres if VOICEQA_TEST_PG_URL
