@@ -13,12 +13,6 @@ def test_version() -> None:
     assert result.output.strip() == f"voiceqa {__version__}"
 
 
-def test_doctor_stub() -> None:
-    result = runner.invoke(app, ["doctor"])
-    assert result.exit_code == 0
-    assert "doctor: not implemented yet" in result.output
-
-
 def test_mcp_command_runs_server(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
     monkeypatch.setattr(mcp_server, "run", lambda: calls.append("run"))

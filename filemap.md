@@ -31,3 +31,5 @@ tests/test_capture_live.py — live: headless Chrome for Testing on a local page
 plugin/.claude-plugin/plugin.json — Claude Code plugin manifest
 plugin/.mcp.json — registers the voiceqa MCP server (`voiceqa mcp`)
 plugin/skills/voiceqa/SKILL.md — plugin skill stub, filled in by task 17
+src/voiceqa/doctor.py — environment checks with fixes; run_checks() for the CLI and MCP
+tests/test_doctor.py — doctor checks with fakes; CLI exit codes and --json

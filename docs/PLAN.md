@@ -9,7 +9,7 @@ here so a resumed session can continue. Spec: `docs/SPEC.md`. Test bed: `docs/pr
 | 2 | CI, release and community files | Light | 1 | done |
 | 3 | Spike: shared Chrome and capture | Heavy | 1 | done |
 | 4 | Spike: Claude drives the test browser | Heavy | 3 | todo |
-| 5 | Doctor | Medium | 3 | todo |
+| 5 | Doctor | Medium | 3 | done |
 | 6 | Profile and `init` | Careful | 1 | todo |
 | 7 | Run store and evidence folders | Careful | 3 | todo |
 | 8 | Read-only database access | Careful | 6 | todo |
@@ -70,7 +70,7 @@ the right step); then with the user present, one spoken request on the test bed.
 `voiceqa doctor`: Python, uv, Chrome for Testing (`playwright install chromium`),
 Playwright browsers, database driver and reachability (read-only), e2e command present, profile
 valid. Plain-language fix for each problem; exit code 1 when blocking. Verify: tests with fakes
-for each failure.
+for each failure. Database reachability joins doctor in task 8, the e2e command check in task 15.
 
 ## 6. Profile and `init`
 pydantic models for the profile in SPEC.md; load with line-precise errors. `voiceqa init`
