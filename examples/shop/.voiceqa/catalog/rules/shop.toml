@@ -1,0 +1,39 @@
+# The shop's invariants, accepted. Generic rules (voiceqa.checks.rules.GENERIC_RULES) also apply.
+
+[[rules]]
+id = "categories-never-mix"
+statement = "A product list filtered by category only holds that category."
+status = "accepted"
+scope = 'GET /api/products'
+with_params = ["category"]
+
+[rules.check]
+type = "equals"
+path = "data.items[*].category"
+param = "category"
+
+[[rules]]
+id = "summary-counts-match-list"
+statement = "The summary's product count per category equals the product list's total for it."
+status = "accepted"
+scope = 'GET /api/products'
+with_params = ["category"]
+# A search narrows the list but not the summary.
+without_params = ["q"]
+
+[rules.check]
+type = "cross_total"
+path = "data.total"
+other = 'GET /api/summary'
+other_path = "data[category={category}].products"
+
+[[rules]]
+id = "order-totals-non-negative"
+statement = "An order's subtotal, discount and totals are never negative."
+status = "accepted"
+scope = 'GET /api/orders/\d+'
+
+[rules.check]
+type = "range"
+keys = "subtotal|discount|total"
+min = 0
