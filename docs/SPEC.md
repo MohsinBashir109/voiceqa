@@ -18,7 +18,7 @@ suite and tickets.
 
 - Mobile and desktop apps (later). MongoDB and other NoSQL (later).
 - Jira and Linear adapters (the command hook covers them for now).
-- Forking or bundling Freefall. It is optional; users install it themselves.
+- Freefall or any other screen agent. Claude Code is the agent (decided 2026-12-19).
 - Calling any model API from voiceqa. Claude Code (the user's own session and plan) is the
   only brain; voiceqa is tools.
 - Writing to any database. Writing to production through the app.
@@ -30,7 +30,7 @@ suite and tickets.
 | Language | Python >= 3.11 (dev on 3.13 via uv) |
 | Packaging | `pyproject.toml` (PEP 621), hatchling, src layout, `uv` + `uv.lock` |
 | CLI | Typer |
-| MCP server | official `mcp` SDK (FastMCP), stdio; same major as Freefall (`mcp==1.30.x`) |
+| MCP server | official `mcp` SDK (FastMCP), stdio (`mcp>=1.30,<2`) |
 | Config and inputs | pydantic v2; TOML via `tomllib` (read), `tomli-w` (write) |
 | Browser | Playwright's Chrome for Testing on `~/.voiceqa/browser-profile`, loopback debugging port, observed through `connect_over_cdp` (never the user's own Chrome; see `docs/spike-chrome.md`) |
 | Database | SQLAlchemy Core 2.x, read-only; drivers as extras: `psycopg` (Postgres), `pymysql` (MySQL), stdlib sqlite3 |
@@ -52,7 +52,6 @@ src/voiceqa/
   chrome.py         launch Chrome for Testing with a dedicated profile and a debugging port; find it again
   capture.py        attach over CDP; record requests, responses, console, screenshots per step
   driver.py         drives the test browser with Playwright for the agent: open, click, type, read
-  freefall.py       optional; the ONLY module that knows Freefall: `observe` and `act` only, no key needed
   store.py          run folders and the SQLite index
   db.py             read-only, guarded SQL access
   checks/
@@ -139,10 +138,8 @@ calculation; the app's own output is never accepted as an expected value without
 Claude Code is the agent: it hears the user through macOS Dictation in its own prompt, plans
 each step, and calls voiceqa's MCP tools. No API key, no second model. Clicks go through
 Playwright in the test browser (exact elements, readable text, in a visible window). Freefall is
-an optional add-on used only through its key-free tools (`freefall_observe` screenshots,
-`freefall_act` commands Claude writes), for screens outside the browser. If the user later adds a
-model key to Freefall, "speak to Freefall directly" can be added behind `freefall.py` without
-changing anything else.
+not used. Clicking outside the browser, if ever needed, goes through Claude's own computer-use
+tools, not through voiceqa.
 
 ## Safety
 
@@ -150,7 +147,6 @@ changing anything else.
   project's setup. Deployed environments ask each run: local, deployed (read-only user,
   confirmed) or none.
 - Writes through the app follow `writes` per environment: production is observe only.
-- Freefall, when used, keeps its safety gate on and runs in Background mode.
 - Secrets are redacted before anything is stored or logged. Evidence folders are gitignored;
   keep the last 30 runs or 2 GB.
 - Dashboard and any HTTP server bind to 127.0.0.1 with a token.

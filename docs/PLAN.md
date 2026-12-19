@@ -63,13 +63,11 @@ clicking: every `/api/` call appears with its body. Report findings that change 
 (ref or role+name), `type`, `select`, `press`, `wait_for` (text or network idle), `screenshot`.
 Each tool call is one recorded step (`Recorder.start_step`/`end_step`) and returns the API calls
 and console errors that step caused, so Claude sees cause and effect. Highlight the element about
-to be clicked for a moment so the watching user can follow. `freefall.py` (optional): MCP client
-to `freefall mcp` using only `freefall_observe` and `freefall_act`; skip cleanly when Freefall is
-absent. Verify: live test on a local page (open, click, type, read result, calls attributed to
+to be clicked for a moment so the watching user can follow. Verify: live test on a local page (open, click, type, read result, calls attributed to
 the right step); then with the user present, one spoken request on the test bed.
 
 ## 5. Doctor
-`voiceqa doctor`: Python, uv, Chrome for Testing (`playwright install chromium`), Freefall as optional (installed, version, readiness.json problems; never blocking),
+`voiceqa doctor`: Python, uv, Chrome for Testing (`playwright install chromium`),
 Playwright browsers, database driver and reachability (read-only), e2e command present, profile
 valid. Plain-language fix for each problem; exit code 1 when blocking. Verify: tests with fakes
 for each failure.
