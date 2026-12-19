@@ -13,7 +13,7 @@ Always:
 - Every tool returns `ok`. On `ok: false` read `error` and `fix`, do the fix or tell the user.
   Never repeat a refused call unchanged; after 3 refusals in a row, stop and ask.
 - One short line per step to the user. No long prose.
-- Write in the project only inside `.voiceqa/`, `.mcp.json`, `.claude/skills/voiceqa/`, and new
+- Write in the project only inside `.voiceqa/`, `.claude/skills/voiceqa/`, and new
   test files in its e2e folder (bug path). Anything else: ask first.
 - Read the project skill `.claude/skills/voiceqa/SKILL.md` for project notes. Notes never loosen
   safety.

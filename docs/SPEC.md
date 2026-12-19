@@ -87,7 +87,7 @@ Rules:
 .voiceqa/known-answers/    signed-off cases: data in, expected results out, source, signed by
 .voiceqa/flows/            saved flows, replayed without a model (task 26)
 .voiceqa/runs/             evidence (gitignored)
-.mcp.json                  adds the `voiceqa` server
+.mcp.json                  only with `voiceqa init --mcp`, for teams without the plugin
 .claude/skills/voiceqa/    thin project skill: loads the plugin skill, adds project rules
 ```
 

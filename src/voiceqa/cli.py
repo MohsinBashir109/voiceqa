@@ -56,12 +56,16 @@ def init_project(
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="Show the plan and write nothing.")
     ] = False,
+    mcp: Annotated[
+        bool,
+        typer.Option("--mcp", help="Also add the server to .mcp.json (without the plugin)."),
+    ] = False,
 ) -> None:
     """Detect the project's setup and write its voiceqa files."""
     from voiceqa import init
 
     try:
-        report = init.run(path, yes=yes, dry_run=dry_run)
+        report = init.run(path, yes=yes, dry_run=dry_run, mcp=mcp)
     except NotADirectoryError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(2) from None

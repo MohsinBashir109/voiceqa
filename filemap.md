@@ -34,7 +34,7 @@ plugin/skills/voiceqa/SKILL.md — plugin skill: first run, watch, check, e2e, b
 src/voiceqa/doctor.py — environment checks with fixes; run_checks() for the CLI and MCP
 tests/test_doctor.py — doctor checks with fakes; CLI exit codes and --json
 src/voiceqa/profile.py — .voiceqa/profile.toml models (strict), load with key-path errors, dump; refuses URLs with passwords
-src/voiceqa/init.py — voiceqa init: detect stack, e2e, dev URL, database env var; write .voiceqa/, .mcp.json, project skill
+src/voiceqa/init.py — voiceqa init: detect stack, e2e, dev URL, database env var; write .voiceqa/ and the project skill (.mcp.json only with --mcp)
 src/voiceqa/templates/project-skill.md — template for the project's .claude/skills/voiceqa/SKILL.md
 tests/test_profile.py — profile round trip, strictness, key-path errors, password refusal
 tests/test_init.py — init on fixture projects; tree snapshot proves no other file changes

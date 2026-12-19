@@ -12,7 +12,6 @@ ALLOWED = {
     ".voiceqa/.gitignore",
     ".voiceqa/catalog/README.md",
     ".voiceqa/known-answers/README.md",
-    ".mcp.json",
     ".claude/skills/voiceqa/SKILL.md",
 }
 SECRET = "s3cretpw"
@@ -34,9 +33,10 @@ def _run(root: Path, **kwargs: bool) -> init.InitReport:
     before = _snapshot(root)
     report = init.run(root, **kwargs)
     after = _snapshot(root)
-    assert set(after) - set(before) <= ALLOWED
-    assert {k: v for k, v in after.items() if k not in ALLOWED} == {
-        k: v for k, v in before.items() if k not in ALLOWED
+    allowed = ALLOWED | ({".mcp.json"} if kwargs.get("mcp") else set())
+    assert set(after) - set(before) <= allowed
+    assert {k: v for k, v in after.items() if k not in allowed} == {
+        k: v for k, v in before.items() if k not in allowed
     }
     return report
 
@@ -89,9 +89,7 @@ def test_react_vite_express_playwright(tmp_path: Path) -> None:
 
     assert load(tmp_path / ".voiceqa/profile.toml") == profile
     assert (tmp_path / ".voiceqa/.gitignore").read_text() == "runs/\n"
-    assert json.loads((tmp_path / ".mcp.json").read_text()) == {
-        "mcpServers": {"voiceqa": {"command": "voiceqa", "args": ["mcp"]}}
-    }
+    assert not (tmp_path / ".mcp.json").exists()
     skill = (tmp_path / ".claude/skills/voiceqa/SKILL.md").read_text()
     assert skill.startswith("---\nname: voiceqa\ndescription: ")
     assert "# voiceqa in shop" in skill
@@ -243,7 +241,7 @@ def test_mcp_json_merge_keeps_other_servers(tmp_path: Path) -> None:
         "other": [1, 2],
     }
     (tmp_path / ".mcp.json").write_text(json.dumps(original, indent=4) + "\n")
-    report = _run(tmp_path)
+    report = _run(tmp_path, mcp=True)
 
     assert _actions(report)[".mcp.json"] == "update"
     text = (tmp_path / ".mcp.json").read_text()
@@ -258,7 +256,7 @@ def test_mcp_json_merge_keeps_other_servers(tmp_path: Path) -> None:
 
 def test_mcp_json_without_servers_key(tmp_path: Path) -> None:
     (tmp_path / ".mcp.json").write_text("{}")
-    _run(tmp_path)
+    _run(tmp_path, mcp=True)
     assert json.loads((tmp_path / ".mcp.json").read_text()) == {
         "mcpServers": {"voiceqa": init.MCP_ENTRY}
     }
@@ -268,12 +266,12 @@ def test_existing_voiceqa_server_needs_yes(tmp_path: Path) -> None:
     custom = {"mcpServers": {"voiceqa": {"command": "uvx", "args": ["voiceqa", "mcp"]}}}
     (tmp_path / ".mcp.json").write_text(json.dumps(custom))
 
-    report = _run(tmp_path)
+    report = _run(tmp_path, mcp=True)
     assert _actions(report)[".mcp.json"] == "skip"
     assert json.loads((tmp_path / ".mcp.json").read_text()) == custom
     assert any(".mcp.json" in w for w in report.warnings)
 
-    report = _run(tmp_path, yes=True)
+    report = _run(tmp_path, yes=True, mcp=True)
     assert _actions(report)[".mcp.json"] == "update"
     assert (
         json.loads((tmp_path / ".mcp.json").read_text())["mcpServers"]["voiceqa"] == init.MCP_ENTRY
@@ -283,7 +281,7 @@ def test_existing_voiceqa_server_needs_yes(tmp_path: Path) -> None:
 @pytest.mark.parametrize("content", ["{not json", '{"mcpServers": []}', "[]"])
 def test_unreadable_mcp_json_is_left_alone(tmp_path: Path, content: str) -> None:
     (tmp_path / ".mcp.json").write_text(content)
-    report = _run(tmp_path, yes=True)
+    report = _run(tmp_path, yes=True, mcp=True)
     assert _actions(report)[".mcp.json"] == "skip"
     assert (tmp_path / ".mcp.json").read_text() == content
 
@@ -318,10 +316,10 @@ def test_dry_run_writes_nothing(tmp_path: Path) -> None:
     _make(tmp_path, REACT_EXPRESS)
     (tmp_path / ".mcp.json").write_text('{"mcpServers": {"db": {"command": "db"}}}')
     before = _snapshot(tmp_path)
-    report = init.run(tmp_path, dry_run=True)
+    report = init.run(tmp_path, dry_run=True, mcp=True)
     assert _snapshot(tmp_path) == before
     assert not (tmp_path / ".voiceqa").exists()
-    assert set(report.written) == ALLOWED
+    assert set(report.written) == ALLOWED | {".mcp.json"}
     text = init.render(report)
     assert text.startswith("Dry run: nothing was written.")
     assert "create    .voiceqa/profile.toml" in text
@@ -341,7 +339,7 @@ def test_symlinked_target_is_not_followed(tmp_path: Path) -> None:
 
 def test_render_lists_warnings_and_questions(tmp_path: Path) -> None:
     (tmp_path / ".mcp.json").write_text("{not json")
-    text = init.render(init.run(tmp_path))
+    text = init.render(init.run(tmp_path, mcp=True))
     assert "Warnings:\n  .mcp.json: not valid JSON" in text
     assert "Ask the user:\n  Which environment is production" in text
 

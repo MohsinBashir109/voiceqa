@@ -86,7 +86,9 @@ class _Dir:
     py: set[str]
 
 
-def run(project_dir: Path, *, yes: bool = False, dry_run: bool = False) -> InitReport:
+def run(
+    project_dir: Path, *, yes: bool = False, dry_run: bool = False, mcp: bool = False
+) -> InitReport:
     """Detect the setup and write voiceqa's files; existing files are kept unless `yes`."""
     root = project_dir.resolve()
     if not root.is_dir():
@@ -158,10 +160,12 @@ def run(project_dir: Path, *, yes: bool = False, dry_run: bool = False) -> InitR
         report.files.append(action)
         if action.action in ("create", "update"):
             writes[root / rel] = content
-    mcp_action, mcp_content = _plan_mcp(root, yes)
-    report.files.append(mcp_action)
-    if mcp_content is not None:
-        writes[root / ".mcp.json"] = mcp_content
+    # The plugin already serves the tools; a second entry would start a second server.
+    if mcp:
+        mcp_action, mcp_content = _plan_mcp(root, yes)
+        report.files.append(mcp_action)
+        if mcp_content is not None:
+            writes[root / ".mcp.json"] = mcp_content
     report.warnings += [f"{f.path}: {f.reason}" for f in report.files if f.action == "skip"]
 
     if not dry_run:
