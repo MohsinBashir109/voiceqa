@@ -32,3 +32,11 @@ def test_init_dry_run_writes_nothing(tmp_path: Path) -> None:
 def test_init_missing_folder(tmp_path: Path) -> None:
     result = runner.invoke(app, ["init", str(tmp_path / "nope")])
     assert result.exit_code == 2
+
+
+def test_runs_list_empty_then_show_missing(tmp_path: Path) -> None:
+    result = runner.invoke(app, ["runs", "list", "-C", str(tmp_path)])
+    assert result.exit_code == 0
+    assert "No runs yet." in result.output
+    missing = runner.invoke(app, ["runs", "show", "nope", "-C", str(tmp_path)])
+    assert missing.exit_code == 1

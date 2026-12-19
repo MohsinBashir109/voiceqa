@@ -26,6 +26,8 @@ _SECRET_PARTS = (
 _SECRET_NAMES = frozenset({"auth", "jwt", "otp", "pin", "sid", "key", "sig"})
 
 _JWT = re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]*")
+# A secret-named parameter inside free text, e.g. a URL in a console message.
+_QUERY_PARAM = re.compile(r"([?&#;]([A-Za-z0-9_.-]+)=)[^&#\s\"\']+")
 _AUTH_SCHEME = re.compile(r"\b(Bearer|Basic|DPoP)\s+[\w.~+/=-]{8,}", re.IGNORECASE)
 
 
@@ -37,6 +39,9 @@ def is_secret_key(name: str) -> bool:
 def redact_text(text: str) -> str:
     """Mask JWTs and `Bearer`/`Basic`/`DPoP` credentials wherever they appear."""
     text = _AUTH_SCHEME.sub(lambda m: f"{m.group(1)} {REDACTED}", text)
+    text = _QUERY_PARAM.sub(
+        lambda m: f"{m.group(1)}{REDACTED}" if is_secret_key(m.group(2)) else m.group(0), text
+    )
     return _JWT.sub(REDACTED, text)
 
 
@@ -55,7 +60,14 @@ def _redact_query(query: str) -> str:
 
 
 def redact_url(url: str) -> str:
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+        _ = parts.port
+    except ValueError:
+        # Unparseable (or already redacted userinfo): keep only what cannot hold a secret.
+        head, sep, _rest = url.partition("?")
+        head = re.sub(r"//[^/@]*@", "//", head)
+        return redact_text(head) + (f"?{REDACTED}" if sep else "")
     netloc = parts.netloc
     if parts.password is not None:
         netloc = netloc.replace(f":{parts.password}@", f":{REDACTED}@", 1)

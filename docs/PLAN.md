@@ -13,7 +13,7 @@ here so a resumed session can continue. Spec: `docs/SPEC.md`. Test bed: `docs/pr
 | 25 | Companion in the test browser (orchestrator designs first) | Careful | 4, 24 | todo |
 | 5 | Doctor | Medium | 3 | done |
 | 6 | Profile and `init` | Careful | 1 | done |
-| 7 | Run store and evidence folders | Careful | 3 | todo |
+| 7 | Run store and evidence folders | Careful | 3 | done |
 | 8 | Read-only database access | Careful | 6 | todo |
 | 9 | Consistency check (API, screen, database) | Careful | 7, 8 | todo |
 | 10 | API mode checks | Careful | 7 | todo |

@@ -1,9 +1,12 @@
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 
 from voiceqa import __version__
+
+if TYPE_CHECKING:
+    from voiceqa.store import RunStore
 
 app = typer.Typer(name="voiceqa", no_args_is_help=True, add_completion=False)
 
@@ -71,3 +74,73 @@ def mcp() -> None:
     from voiceqa.mcp_server import run
 
     run()
+
+
+runs_app = typer.Typer(help="List, show and prune recorded runs.", no_args_is_help=True)
+app.add_typer(runs_app, name="runs")
+ProjectOption = Annotated[Path, typer.Option("--project", "-C", help="Project folder.")]
+
+
+def _run_store(project: Path) -> "RunStore":
+    from voiceqa.store import RunStore, StoreError
+
+    try:
+        return RunStore(project)
+    except StoreError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from None
+
+
+@runs_app.command("list")
+def runs_list(
+    project: ProjectOption = Path(),
+    as_json: Annotated[bool, typer.Option("--json", help="Print the runs as JSON.")] = False,
+) -> None:
+    """List runs, newest first."""
+    import json
+    from dataclasses import asdict
+
+    runs = _run_store(project).list()
+    if as_json:
+        typer.echo(json.dumps([asdict(r) | {"path": str(r.path)} for r in runs], indent=2))
+        return
+    if not runs:
+        typer.echo("No runs yet.")
+        return
+    for r in runs:
+        size = f"{r.size_bytes / 1024**2:.1f} MB"
+        outcome = r.outcome or "unfinished"
+        typer.echo(f"{r.id}  {outcome:<11}  {r.environment:<10}  {size:>9}  {r.goal}")
+
+
+@runs_app.command("show")
+def runs_show(
+    run_id: Annotated[str, typer.Argument(help="Run id from `voiceqa runs list`.")],
+    project: ProjectOption = Path(),
+) -> None:
+    """Print a run's report and where its folder is."""
+    info = _run_store(project).get(run_id)
+    if info is None:
+        typer.echo(f"No run {run_id}.", err=True)
+        raise typer.Exit(1)
+    report = info.path / "report.md"
+    shown = report if report.is_file() else info.path / "run.json"
+    typer.echo(shown.read_text("utf-8"))
+    typer.echo(f"Folder: {info.path}")
+
+
+@runs_app.command("prune")
+def runs_prune(
+    project: ProjectOption = Path(),
+    keep: Annotated[int, typer.Option(min=1, help="Runs to keep.")] = 30,
+    max_gb: Annotated[float, typer.Option(min=0, help="Size to stay under, in GB.")] = 2.0,
+) -> None:
+    """Delete the oldest runs past --keep or --max-gb; the newest run always stays."""
+    deleted = _run_store(project).prune(keep=keep, max_bytes=int(max_gb * 1024**3))
+    typer.echo(f"Deleted {len(deleted)} runs." + "".join(f"\n  {i}" for i in deleted))
+
+
+@runs_app.command("reindex")
+def runs_reindex(project: ProjectOption = Path()) -> None:
+    """Rebuild the run index from the run folders."""
+    typer.echo(f"Indexed {_run_store(project).reindex()} runs.")

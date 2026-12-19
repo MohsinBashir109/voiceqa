@@ -105,3 +105,19 @@ def test_json_nested() -> None:
         "note": REDACTED,
         "items": [{"id": 1, "apiKey": REDACTED}],
     }
+
+
+def test_redact_url_is_idempotent_and_never_raises() -> None:
+    once = redact_url("https://u:pw@h.com/p?token=abc&x=1")
+    assert "pw" not in once
+    assert "abc" not in once
+    twice = redact_url(once)
+    assert "pw" not in twice
+    assert "abc" not in twice
+    assert redact_url("http://[oops?token=abc") == f"http://[oops?{REDACTED}"
+
+
+def test_redact_text_masks_secret_params_in_embedded_urls() -> None:
+    text = redact_text("callback https://h.com/cb?token=abc123&page=2 failed")
+    assert "abc123" not in text
+    assert "page=2" in text

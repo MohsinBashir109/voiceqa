@@ -43,3 +43,5 @@ tests/test_driver.py — driver result shaping, refs, URL refusal, waits with fa
 tests/test_driver_live.py — live: driver drives a local form end to end, calls attributed to steps
 docs/spike-chrome.md — task 3 findings: why Chrome for Testing, capture details, limits
 docs/freefall-study.md — how Freefall is built and what voiceqa adopts with Claude as the brain
+src/voiceqa/store.py — run folders (.voiceqa/runs/<id>/) and the SQLite index; redacted writes, symlink refusal, prune
+tests/test_store.py — run folder layout, planted-secret scan, index, prune, symlink refusal
