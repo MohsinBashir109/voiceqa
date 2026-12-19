@@ -8,7 +8,7 @@ here so a resumed session can continue. Spec: `docs/SPEC.md`. Test bed: `docs/pr
 | 1 | Scaffold | Medium | - | done |
 | 2 | CI, release and community files | Light | 1 | done |
 | 3 | Spike: shared Chrome and capture | Heavy | 1 | done |
-| 4 | Spike: Claude drives the test browser | Heavy | 3 | todo |
+| 4 | Spike: Claude drives the test browser | Careful | 3 | done |
 | 5 | Doctor | Medium | 3 | done |
 | 6 | Profile and `init` | Careful | 1 | done |
 | 7 | Run store and evidence folders | Careful | 3 | todo |

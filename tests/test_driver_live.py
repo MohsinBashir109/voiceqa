@@ -1,0 +1,179 @@
+"""The driver against a real Chrome for Testing and a local page. Run with `pytest -m live`."""
+
+import asyncio
+import json
+import os
+import re
+import signal
+import threading
+from collections.abc import AsyncIterator, Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+import pytest
+
+from voiceqa import chrome
+from voiceqa.driver import Driver
+from voiceqa.redact import REDACTED
+
+pytestmark = pytest.mark.live
+
+INDEX = b"""<!doctype html><title>shop</title>
+<form id="f">
+  <label>Name <input id="item"></label>
+  <label>Password <input id="pw" type="password"></label>
+  <select id="size" aria-label="Size"><option value="s">Small</option>
+    <option value="l">Large</option></select>
+  <button type="submit">Save</button>
+</form>
+<button id="boom">Boom</button>
+<p id="out"></p>
+<a href="/other.html">Other</a>
+<script>
+fetch('/api/boot');
+f.onsubmit = (e) => {
+  e.preventDefault();
+  fetch('/api/items', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({name: item.value, password: pw.value, size: size.value})})
+    .then(r => r.json()).then(j => { out.textContent = 'Saved ' + j.name; });
+};
+boom.onclick = () => { console.error('boom'); setTimeout(() => { throw new Error('kaboom'); }); };
+</script>"""
+OTHER = b"<!doctype html><title>other</title><h1>Other</h1><script>fetch('/api/other')</script>"
+
+
+class ShopHandler(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        path = urlsplit(self.path).path
+        if path == "/":
+            self._send(INDEX, "text/html")
+        elif path == "/other.html":
+            self._send(OTHER, "text/html")
+        else:
+            self._send(json.dumps({"path": path}).encode())
+
+    def do_POST(self) -> None:
+        sent = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self._send(json.dumps({"id": 7, "name": sent["name"]}).encode(), status=201)
+
+    def _send(
+        self, payload: bytes, content_type: str = "application/json", status: int = 200
+    ) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+@pytest.fixture
+def shop() -> Iterator[str]:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), ShopHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+
+
+@pytest.fixture
+async def driver(tmp_path: Path) -> AsyncIterator[Driver]:
+    profile = tmp_path / "profile"
+    # Off the event loop: finding the browser binary uses Playwright's sync API.
+    endpoint = await asyncio.to_thread(chrome.launch, profile, headless=True)
+    assert endpoint.pid is not None
+    drv = Driver(profile, headless=True, shots_dir=tmp_path)
+    yield drv
+    await drv.close()
+    # Detaching must leave the browser running for the person watching it.
+    assert chrome.find_running(profile) is not None
+    os.killpg(endpoint.pid, signal.SIGTERM)
+
+
+def ref(snapshot: str, line: str) -> str:
+    found = re.search(re.escape(line) + r"(?: \[\w+\])* \[ref=(e\d+)\]", snapshot)
+    assert found, f"{line} not in snapshot:\n{snapshot}"
+    return found.group(1)
+
+
+def paths(result: dict[str, Any]) -> list[tuple[str, str, int | None]]:
+    return [(c["method"], urlsplit(c["url"]).path, c["status"]) for c in result["calls"]]
+
+
+async def test_claude_drives_a_local_page(driver: Driver, shop: str) -> None:
+    refused = await driver.open("file:///etc/passwd")
+    assert not refused["ok"]
+    assert driver.recorder.context is None  # refused before the browser was touched
+
+    opened = await driver.open(shop)
+    assert opened["ok"], opened
+    assert (opened["url"], opened["title"]) == (f"{shop}/", "shop")
+    assert paths(opened) == [("GET", "/api/boot", 200)]
+
+    snap = (await driver.snapshot())["snapshot"]
+    assert (await driver.type(ref(snap, 'textbox "Name"'), "pen"))["ok"]
+    assert (await driver.type(ref(snap, 'textbox "Password"'), "hunter22"))["ok"]
+    selected = await driver.select(ref(snap, 'combobox "Size"'), "Large")
+    assert selected["selected"] == ["l"]
+
+    snap = (await driver.snapshot())["snapshot"]
+    name = ref(snap, 'textbox "Name"')
+    assert f"[ref={name}]: pen" in snap
+    assert "hunter22" not in snap
+    password = ref(snap, 'textbox "Password"')
+    assert f"[ref={password}]: {REDACTED}" in snap
+
+    save = ref(snap, 'button "Save"')
+    saved = await driver.click(save)
+    assert saved["ok"], saved
+    [post] = saved["calls"]
+    assert (post["method"], urlsplit(post["url"]).path, post["status"]) == (
+        "POST",
+        "/api/items",
+        201,
+    )
+    assert json.loads(post["request_body"]) == {"name": "pen", "password": REDACTED, "size": "l"}
+    assert json.loads(post["response_body"]) == {"id": 7, "name": "pen"}
+
+    assert (await driver.wait_for("Saved pen", timeout=5))["ok"]
+    missing = await driver.wait_for("never shown", timeout=0.3)
+    assert not missing["ok"]
+
+    page = await driver.recorder.active_page()
+    # The highlight overlay is gone and left nothing behind in the page.
+    assert (
+        await page.evaluate("document.querySelectorAll('div[style*=\"2147483647\"]').length") == 0
+    )
+
+    boom = await driver.click(ref(snap, 'button "Boom"'))
+    assert [e.split(" (")[0] for e in boom["console_errors"]] == ["boom"]
+    assert boom["page_errors"] == ["kaboom"]
+
+    left = await driver.click(role="link", name="Other")
+    assert left["ok"], left
+    assert left["title"] == "other"
+    assert ("GET", "/api/other", 200) in paths(left)
+
+    stale = await driver.click(save)
+    assert not stale["ok"]
+    assert "stale" in stale["error"]
+    assert (await driver.wait_for(network_idle=True, timeout=5))["ok"]
+    assert (await driver.press("Tab"))["ok"]
+    shot = await driver.screenshot()
+    assert Path(shot["path"]).stat().st_size > 0
+
+    summary = driver.summary()
+    json.dumps(summary)
+    api = [
+        (c["method"], urlsplit(c["url"]).path, c["step"])
+        for c in summary["calls"]
+        if urlsplit(c["url"]).path.startswith("/api/")
+    ]
+    assert api == [
+        ("GET", "/api/boot", f"open {shop}"),
+        ("POST", "/api/items", f"click {save}"),
+        ("GET", "/api/other", "click link 'Other'"),
+    ]

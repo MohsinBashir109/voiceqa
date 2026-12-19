@@ -1,7 +1,7 @@
 """Launch the shared test browser and find it again.
 
 voiceqa runs Playwright's Chrome for Testing, not the user's Google Chrome: it is a separate
-macOS app (`com.google.chrome.for.testing`), so Freefall can target it by name and the user's
+macOS app (`com.google.chrome.for.testing`), so the user's
 own Chrome is never driven or recorded. See docs/spike-chrome.md.
 """
 
@@ -24,8 +24,6 @@ _FLAGS = (
     "--no-default-browser-check",
     # The binary is ad-hoc signed, so the real keychain would prompt after every browser update.
     "--use-mock-keychain",
-    # Freefall reads pages through macOS Accessibility; Chromium builds that tree only on request.
-    "--force-renderer-accessibility",
 )
 
 

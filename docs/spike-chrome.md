@@ -1,5 +1,9 @@
 # Spike: shared Chrome and capture (task 3)
 
+> Update: Freefall was dropped after this spike; Claude Code drives the browser through
+> `driver.py`. The browser choice still holds (the user's own Chrome is never touched), and
+> `--force-renderer-accessibility` was removed because only Freefall needed it.
+
 Findings from 2026-12-19 on macOS (arm64), Google Chrome 159.0.8154.108, Playwright 1.66.1 with
 Chrome for Testing 161.0.8219.4. Code: `src/voiceqa/chrome.py`, `capture.py`, `redact.py`,
 `scripts/spike_capture.py`, `tests/test_capture_live.py`.

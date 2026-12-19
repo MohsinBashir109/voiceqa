@@ -36,7 +36,7 @@ dependencies = [
 [project.optional-dependencies]
 postgres = ["psycopg[binary]>=3.1"]
 mysql = ["pymysql>=1.1"]
-browser = ["playwright>=1.45"]
+browser = ["playwright>=1.66"]
 sql = ["sqlalchemy>=2"]
 all = ["voiceqa[postgres,mysql,browser,sql]"]
 
@@ -51,7 +51,7 @@ dev = [
     "pytest-asyncio>=0.24",
     "pytest-cov>=5",
     "pre-commit>=3.8",
-    "playwright>=1.45",
+    "playwright>=1.66",
 ]
 
 [tool.hatch.version]
@@ -75,7 +75,7 @@ files = ["src", "tests"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-markers = ["live: needs a real browser, Freefall or database; skipped by default"]
+markers = ["live: needs a real browser or database; skipped by default"]
 addopts = "-m 'not live' --cov=voiceqa --cov-report=term-missing --cov-fail-under=85"
 
 [tool.coverage.run]

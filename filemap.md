@@ -38,3 +38,8 @@ src/voiceqa/init.py — voiceqa init: detect stack, e2e, dev URL, database env v
 src/voiceqa/templates/project-skill.md — template for the project's .claude/skills/voiceqa/SKILL.md
 tests/test_profile.py — profile round trip, strictness, key-path errors, password refusal
 tests/test_init.py — init on fixture projects; tree snapshot proves no other file changes
+src/voiceqa/driver.py — Driver: Claude's browser actions as recorded steps; snapshot refs, highlight, redacted results
+tests/test_driver.py — driver result shaping, refs, URL refusal, waits with fakes (no browser)
+tests/test_driver_live.py — live: driver drives a local form end to end, calls attributed to steps
+docs/spike-chrome.md — task 3 findings: why Chrome for Testing, capture details, limits
+docs/freefall-study.md — how Freefall is built and what voiceqa adopts with Claude as the brain

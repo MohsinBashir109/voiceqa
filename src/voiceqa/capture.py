@@ -142,6 +142,11 @@ class Recorder:
         context.on("weberror", self._on_weberror)
         self._context = context
 
+    @property
+    def context(self) -> BrowserContext | None:
+        """The observed browser context, or None before `attach`."""
+        return self._context
+
     async def flush(self) -> None:
         """Wait for response bodies still being read."""
         while self._pending:
