@@ -72,6 +72,7 @@ examples/shop/      tiny example app (Python + SQLite) with its own e2e
 
 Rules:
 - Only `driver.py` drives the browser for the agent, and it asks `gate.py` before every action.
+  Checks may navigate (GET only) and read a page the driver hands them; they never click or type.
   Only the user answers a confirmation, in the companion; without it, confirmations are denied.
 - Only `db.py` opens database connections. It refuses writes and non-allowed hosts.
 - MCP tools and CLI commands are thin; logic lives in the modules.

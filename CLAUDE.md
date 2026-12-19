@@ -18,7 +18,8 @@ uv run voiceqa --help
 ## Rules
 
 - Only `src/voiceqa/db.py` opens database connections; only `src/voiceqa/driver.py` drives the
-  browser. Never add a second path.
+  browser (checks may navigate with GET and read a page it hands them, never click or type).
+  Never add a second path.
 - voiceqa never calls a model API: Claude Code is the agent, voiceqa is tools.
 - The app's database is read-only, always: no code path writes to it. (voiceqa's own run index,
   `.voiceqa/runs/index.sqlite`, is the only database voiceqa writes.)

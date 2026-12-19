@@ -69,3 +69,6 @@ tests/test_apimode.py — API mode rules offline (pass and fail); live: shop wit
 src/voiceqa/checks/consistency.py — field maps (.voiceqa/catalog/fields/*.toml), tolerant format comparison (percent unit explicit per field), screen/API/database evaluator, read_screen
 tests/test_consistency.py — formats and tolerances, field map errors, evaluator with SQLite; live: shop clean, display, db-write
 examples/shop/.voiceqa/catalog/fields/ — shop field maps: product list, order detail, place order
+src/voiceqa/checks/ui.py — UI check: route crawl and React Router paths, dead links/controls, Back, refresh, loops, spinners, errors, layout widths, axe
+src/voiceqa/vendor/ — axe-core 4.14.1 (MPL-2.0) with licenses and source note; only injected into the page under test
+tests/test_ui.py — UI check: pure parts offline; live against the shop (dead link, dead button, stuck spinner) and a nav test page
