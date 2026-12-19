@@ -13,7 +13,7 @@ import sqlite3
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import asdict, astuple, dataclass, is_dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, get_args
 from urllib.parse import parse_qsl
@@ -126,8 +126,14 @@ def _now() -> str:
     return _iso(datetime.now(UTC).timestamp()) or ""
 
 
+_last_start = datetime.min.replace(tzinfo=UTC)
+
+
 def _new_id() -> str:
-    now = datetime.now(UTC)
+    global _last_start
+    # Two runs in one millisecond would sort by the random suffix, so time only moves forward.
+    now = max(datetime.now(UTC), _last_start + timedelta(milliseconds=1))
+    _last_start = now
     return f"{now:%Y%m%dT%H%M%S}{now.microsecond // 1000:03d}Z-{secrets.token_hex(3)}"
 
 
