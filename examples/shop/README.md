@@ -87,7 +87,7 @@ VOICEQA_SHOP_BUG=filter,total .venv/bin/python -m pytest examples/shop/e2e -q
 `calc` is the case only known answers catch. API, UI and database all agree, because they all
 follow the same wrong rule, and the e2e derives its expected total from the app's own
 `/api/config`. That proves the three layers are consistent, not that the rule is right. The
-signed-off case in `known-answers/order-discount.toml` holds the right answer (204.00 for the
-order in it); with `calc` on the app returns 215.34.
+signed-off case in `.voiceqa/known-answers/order-discount.toml` holds the right answer (204.00
+for the order in it); with `calc` on the app returns 215.34.
 
 An unknown name in `VOICEQA_SHOP_BUG` stops the app at start so a typo cannot pass silently.

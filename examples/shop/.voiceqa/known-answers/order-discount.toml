@@ -1,0 +1,33 @@
+# Prices are from the seed in seed.py; the expected values follow the pricing rule in README.md.
+id = "order-discount"
+description = "An order over 100.00 gets 10% off the whole subtotal, rounded half up to the cent."
+source = "the shop's pricing rule in examples/shop/README.md"
+signed_by = "example"
+signed_at = 2026-12-19
+
+[request]
+method = "POST"
+path = "/api/orders"
+
+[[request.body.items]]
+product_id = 5  # "Easy Origami", 73.89
+qty = 1
+
+[[request.body.items]]
+product_id = 11  # "Kitchen Science", 76.39
+qty = 2
+
+[[expected]]
+api = "data.subtotal"
+value = 226.67
+format = "currency"
+
+[[expected]]
+api = "data.discount"
+value = 22.67
+format = "currency"
+
+[[expected]]
+api = "data.total"
+value = 204.00
+format = "currency"

@@ -10,16 +10,16 @@ here so a resumed session can continue. Spec: `docs/SPEC.md`. Test bed: `docs/pr
 | 3 | Spike: shared Chrome and capture | Heavy | 1 | done |
 | 4 | Spike: Claude drives the test browser | Careful | 3 | done |
 | 24 | Action gate, dry-run and writes enforcement | Careful | 4, 6 | done |
-| 25 | Companion in the test browser (orchestrator designs first) | Careful | 4, 24 | todo |
+| 25 | Companion in the test browser (orchestrator designs first) | Careful | 4, 24 | done |
 | 5 | Doctor | Medium | 3 | done |
 | 6 | Profile and `init` | Careful | 1 | done |
 | 7 | Run store and evidence folders | Careful | 3 | done |
 | 8 | Read-only database access | Careful | 6 | done |
 | 9 | Consistency check (API, screen, database) | Careful | 7, 8 | done |
 | 10 | API mode checks | Careful | 7 | done |
-| 11 | Rules catalog | Careful | 9 | todo |
+| 11 | Rules catalog | Careful | 9 | done |
 | 12 | UI and navigation checks | Careful | 7 | done |
-| 13 | Known answers | Careful | 9 | todo |
+| 13 | Known answers | Careful | 9 | done |
 | 14 | Voice loop and MCP tools | Careful | 4, 7, 24, 25 | todo |
 | 15 | E2E adapters and regression test support | Heavy | 6 | done |
 | 16 | Bug sinks | Medium | 7 | done |

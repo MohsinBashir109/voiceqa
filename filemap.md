@@ -59,7 +59,6 @@ examples/shop/app.py — example shop server (stdlib), planted bugs via VOICEQA_
 examples/shop/seed.py — deterministic seed and pricing rule
 examples/shop/static/ — shop UI (index.html, app.js)
 examples/shop/e2e/ — shop Playwright e2e (own pytest.ini)
-examples/shop/known-answers/order-discount.toml — signed-off discount case
 examples/shop/README.md — how to run the shop, its e2e and its bugs
 src/voiceqa/bugs/report.py — BugReport model (strict), to_markdown, read_title, BugError
 src/voiceqa/bugs/sinks.py — markdown sink (always; redacted, no overwrite, symlink refusal), gh and command sinks; post only with confirmed=True
@@ -72,3 +71,14 @@ examples/shop/.voiceqa/catalog/fields/ — shop field maps: product list, order 
 src/voiceqa/checks/ui.py — UI check: route crawl and React Router paths, dead links/controls, Back, refresh, loops, spinners, errors, layout widths, axe
 src/voiceqa/vendor/ — axe-core 4.14.1 (MPL-2.0) with licenses and source note; only injected into the page under test
 tests/test_ui.py — UI check: pure parts offline; live against the shop (dead link, dead button, stuck spinner) and a nav test page
+src/voiceqa/companion/__init__.py — Companion: CDP isolated-world install per tab, run state, plan, confirm (token + one-time id), action windows, hidden()
+src/voiceqa/companion/companion.js — in-page panel: closed shadow root, takeover listeners, buttons that accept only trusted clicks
+src/voiceqa/companion/companion.css — panel styles (constructed stylesheet, light/dark)
+tests/test_companion.py — controller with a fake CDP session
+tests/test_companion_live.py — live: Allow once / Don't / timeout, driver cannot answer, takeover, Esc twice, kept out of snapshots and screenshots, strict CSP
+src/voiceqa/checks/rules.py — rules catalog (.voiceqa/catalog/rules/*.toml): strict models, generic rules, evaluator over captured calls; proposed rules never fail
+tests/test_rules.py — rule loading and key-path errors, each check type, proposed never fails, generic on/off; live: shop mixed-category caught
+examples/shop/.voiceqa/catalog/rules/ — shop rules: categories never mix, summary counts = list totals, order totals non-negative
+src/voiceqa/checks/known.py — known answers: signed cases, snapshots (drift only), sign, run_case gated by Policy (observe, dry run, DELETE needs confirmation)
+tests/test_known.py — case format and errors, pass/fail/tolerance, snapshots only warn, sign, observe, dry run, DELETE hold; live: shop clean vs calc
+examples/shop/.voiceqa/known-answers/order-discount.toml — signed-off discount case (POST /api/orders, total 204.00)
