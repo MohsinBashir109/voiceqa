@@ -23,7 +23,7 @@ here so a resumed session can continue. Spec: `docs/SPEC.md`. Test bed: `docs/pr
 | 14 | Voice loop and MCP tools | Careful | 4, 7, 24, 25 | done |
 | 15 | E2E adapters and regression test support | Heavy | 6 | done |
 | 16 | Bug sinks | Medium | 7 | done |
-| 17 | The skill (`SKILL.md`) and project skill | Careful | 9-16, 24, 25 | todo |
+| 17 | The skill (`SKILL.md`) and project skill | Careful | 9-16, 24, 25 | done |
 | 18 | Example app with its own e2e | Medium | 1 | done |
 | 19 | Test-bed acceptance | Heavy | 17 | todo |
 | 20 | Dashboard (design first, by the orchestrator) | Careful | 19 | todo |

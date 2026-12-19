@@ -30,7 +30,7 @@ tests/test_capture_live.py — live: headless Chrome for Testing on a local page
 .claude-plugin/marketplace.json — plugin marketplace "voiceqa" listing ./plugin
 plugin/.claude-plugin/plugin.json — Claude Code plugin manifest
 plugin/.mcp.json — registers the voiceqa MCP server (`voiceqa mcp`)
-plugin/skills/voiceqa/SKILL.md — plugin skill stub, filled in by task 17
+plugin/skills/voiceqa/SKILL.md — plugin skill: first run, watch, check, e2e, bug path, sign-off, deployed, safety
 src/voiceqa/doctor.py — environment checks with fixes; run_checks() for the CLI and MCP
 tests/test_doctor.py — doctor checks with fakes; CLI exit codes and --json
 src/voiceqa/profile.py — .voiceqa/profile.toml models (strict), load with key-path errors, dump; refuses URLs with passwords
@@ -84,3 +84,5 @@ tests/test_known.py — case format and errors, pass/fail/tolerance, snapshots o
 examples/shop/.voiceqa/known-answers/order-discount.toml — signed-off discount case (POST /api/orders, total 204.00)
 tests/test_mcp_tools.py — run tools in process with a fake driver and SQLite: lifecycle, one run at a time, database ask, each check recorded, db_query refusals, report_bug posts only after Allow
 tests/test_mcp_live.py — live: a spoken flow on the example shop through the MCP tools, clean and with the calc bug
+tests/test_skill.py — skill frontmatter; every tool and example call in SKILL.md matches mcp_server.build()
+tests/test_skill_live.py — live: the plugin skill followed literally on a copy of the example shop

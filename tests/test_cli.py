@@ -52,3 +52,11 @@ def test_bug_file_rejects_unknown_sink(tmp_path: Path) -> None:
     report.write_text("# Broken total\n")
     result = runner.invoke(app, ["bug", "file", str(report), "--sink", "jira", "-C", str(tmp_path)])
     assert result.exit_code == 2
+
+
+def test_known_sign_refuses_a_file_outside_snapshots(tmp_path: Path) -> None:
+    case = tmp_path / "case.toml"
+    case.write_text("id = 'x'\n")
+    result = runner.invoke(app, ["known", "sign", str(case), "--by", "Ana"])
+    assert result.exit_code == 1
+    assert "only a snapshot" in result.output

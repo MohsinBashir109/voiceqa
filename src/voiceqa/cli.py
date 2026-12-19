@@ -207,3 +207,23 @@ def bug_file(
         typer.echo(f"Would run: {command}\nRun again with --yes to post it.")
         return
     typer.echo(result.output or f"Posted with: {command}")
+
+
+known_app = typer.Typer(no_args_is_help=True, help="Known answers: sign off checked values.")
+app.add_typer(known_app, name="known")
+
+
+@known_app.command("sign")
+def known_sign(
+    snapshot: Annotated[Path, typer.Argument(help="A case in .voiceqa/known-answers/snapshots/.")],
+    by: Annotated[str, typer.Option("--by", help="Who checked the values and signs them off.")],
+) -> None:
+    """Sign off a snapshot: it becomes a known answer with your name and today's date."""
+    from voiceqa.checks.known import KnownAnswerError, sign
+
+    try:
+        target = sign(snapshot, by)
+    except KnownAnswerError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"Signed: {target}")

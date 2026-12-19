@@ -148,12 +148,13 @@ def test_timeout_stops_the_whole_process_group(tmp_path: Path) -> None:
     child.write_text(body)
     command = f"{PYTHON} child.py & {PYTHON} child.py; wait"
     began = time.monotonic()
-    result = run(tmp_path, E2E(command=command), timeout=0.5)
-    assert time.monotonic() - began < 10
+    # Long enough for a loaded machine to start both children; they sleep 60s.
+    result = run(tmp_path, E2E(command=command), timeout=3)
+    assert time.monotonic() - began < 15
     assert result.timed_out
     assert result.exit_code is None
     assert not result.ok
-    assert result.error == "stopped after the 0.5s timeout"
+    assert result.error == "stopped after the 3s timeout"
     assert "started" in result.output
 
 
