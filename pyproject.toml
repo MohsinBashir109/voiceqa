@@ -51,6 +51,7 @@ dev = [
     "pytest-asyncio>=0.24",
     "pytest-cov>=5",
     "pre-commit>=3.8",
+    "playwright>=1.45",
 ]
 
 [tool.hatch.version]

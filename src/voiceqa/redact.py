@@ -1,0 +1,75 @@
+"""Keep secrets out of everything voiceqa stores, logs or returns."""
+
+import re
+from collections.abc import Mapping
+from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+REDACTED = "[REDACTED]"
+
+# Matched against the lowercased name with everything but letters and digits removed.
+_SECRET_PARTS = (
+    "token",
+    "password",
+    "passwd",
+    "secret",
+    "authorization",
+    "cookie",
+    "apikey",
+    "dpop",
+    "refresh",
+    "credential",
+    "privatekey",
+    "signature",
+    "sessionid",
+)
+_SECRET_NAMES = frozenset({"auth", "jwt", "otp", "pin", "sid", "key", "sig"})
+
+_JWT = re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]*")
+_AUTH_SCHEME = re.compile(r"\b(Bearer|Basic|DPoP)\s+[\w.~+/=-]{8,}", re.IGNORECASE)
+
+
+def is_secret_key(name: str) -> bool:
+    key = re.sub(r"[^a-z0-9]", "", name.lower())
+    return key in _SECRET_NAMES or any(part in key for part in _SECRET_PARTS)
+
+
+def redact_text(text: str) -> str:
+    """Mask JWTs and `Bearer`/`Basic`/`DPoP` credentials wherever they appear."""
+    text = _AUTH_SCHEME.sub(lambda m: f"{m.group(1)} {REDACTED}", text)
+    return _JWT.sub(REDACTED, text)
+
+
+def redact_headers(headers: Mapping[str, str]) -> dict[str, str]:
+    return {
+        name: REDACTED if is_secret_key(name) else redact_text(value)
+        for name, value in headers.items()
+    }
+
+
+def _redact_query(query: str) -> str:
+    pairs = parse_qsl(query, keep_blank_values=True)
+    redacted = [(k, REDACTED if is_secret_key(k) else redact_text(v)) for k, v in pairs]
+    # Re-encoding changes escapes, so the original is kept when nothing was secret.
+    return query if redacted == pairs else urlencode(redacted, safe="[]")
+
+
+def redact_url(url: str) -> str:
+    parts = urlsplit(url)
+    netloc = parts.netloc
+    if parts.password is not None:
+        netloc = netloc.replace(f":{parts.password}@", f":{REDACTED}@", 1)
+    query = _redact_query(parts.query) if parts.query else ""
+    # OAuth implicit flow puts access_token in the fragment.
+    fragment = _redact_query(parts.fragment) if "=" in parts.fragment else parts.fragment
+    return urlunsplit((parts.scheme, netloc, parts.path, query, fragment))
+
+
+def redact_json(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {k: REDACTED if is_secret_key(str(k)) else redact_json(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [redact_json(v) for v in value]
+    if isinstance(value, str):
+        return redact_text(value)
+    return value

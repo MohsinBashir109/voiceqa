@@ -11,6 +11,7 @@ uv sync --all-extras                  # install
 uv run ruff check . && uv run ruff format --check .
 uv run mypy                           # strict
 uv run pytest                         # offline; coverage gate 85%
+uv run pytest -m live --no-cov       # real browser on a local page
 uv run voiceqa --help
 ```
 

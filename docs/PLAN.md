@@ -6,8 +6,8 @@ here so a resumed session can continue. Spec: `docs/SPEC.md`. Test bed: `docs/pr
 | # | Task | Tier | After | Status |
 |---|---|---|---|---|
 | 1 | Scaffold | Medium | - | done |
-| 2 | CI, release and community files | Light | 1 | todo |
-| 3 | Spike: shared Chrome and capture | Heavy | 1 | todo |
+| 2 | CI, release and community files | Light | 1 | done |
+| 3 | Spike: shared Chrome and capture | Heavy | 1 | done |
 | 4 | Spike: Freefall in the loop | Heavy | 3, user installs Freefall | todo |
 | 5 | Doctor | Medium | 3 | todo |
 | 6 | Profile and `init` | Careful | 1 | todo |
@@ -61,12 +61,12 @@ clicking: every `/api/` call appears with its body. Report findings that change 
 Blocked until the user installs Freefall and grants its permissions (we never install it).
 `freefall.py`: MCP client to `freefall mcp` (stdio); list tasks, follow one task to its end
 (`freefall_tasks`, `freefall_task_status`), read mode; pin the tested Freefall version and
-report a mismatch. Spike: user says one request; voiceqa captures that task's window from the
+report a mismatch. Check that Freefall finds page elements in `Google Chrome for Testing` (it is not in Freefall's Chromium list; voiceqa passes `--force-renderer-accessibility`). Spike: user says one request; voiceqa captures that task's window from the
 shared Chrome. Verify: one spoken test-bed task yields its API calls and screenshots, delimited
 by the task's start and end.
 
 ## 5. Doctor
-`voiceqa doctor`: Python, uv, Chrome, Freefall (installed, version, readiness.json problems),
+`voiceqa doctor`: Python, uv, Chrome for Testing (`playwright install chromium`), Freefall (installed, version, readiness.json problems),
 Playwright browsers, database driver and reachability (read-only), e2e command present, profile
 valid. Plain-language fix for each problem; exit code 1 when blocking. Verify: tests with fakes
 for each failure.

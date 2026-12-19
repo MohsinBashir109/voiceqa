@@ -30,7 +30,7 @@ suite and tickets.
 | CLI | Typer |
 | MCP server | official `mcp` SDK (FastMCP), stdio; same major as Freefall (`mcp==1.30.x`) |
 | Config and inputs | pydantic v2; TOML via `tomllib` (read), `tomli-w` (write) |
-| Browser | Chrome with a debugging port, observed through Playwright `connect_over_cdp` |
+| Browser | Playwright's Chrome for Testing on `~/.voiceqa/browser-profile`, loopback debugging port, observed through `connect_over_cdp` (never the user's own Chrome; see `docs/spike-chrome.md`) |
 | Database | SQLAlchemy Core 2.x, read-only; drivers as extras: `psycopg` (Postgres), `pymysql` (MySQL), stdlib sqlite3 |
 | UI checks | axe-core injected into the page; screenshot diff (opt-in) |
 | Run store | per-run folder of plain files + one SQLite index |
@@ -47,7 +47,7 @@ src/voiceqa/
   mcp_server.py     FastMCP tools (thin: validates input, calls the modules below)
   profile.py        pydantic models for .voiceqa/profile.toml; load, validate, write
   doctor.py         environment checks with plain-language fixes
-  chrome.py         launch Chrome with a dedicated profile and a debugging port; find it again
+  chrome.py         launch Chrome for Testing with a dedicated profile and a debugging port; find it again
   capture.py        attach over CDP; record requests, responses, console, screenshots per step
   freefall.py       the ONLY module that knows Freefall: MCP client to `freefall mcp`, version pin
   store.py          run folders and the SQLite index
@@ -146,7 +146,7 @@ calculation; the app's own output is never accepted as an expected value without
 
 1. **First run** (`/voiceqa` in a project): doctor -> read repo, e2e, schema, API -> ask up to 5
    questions -> write profile and catalog (rules as proposed) -> run e2e once as baseline.
-2. **Voice test** (`/voiceqa watch`): user speaks to Freefall -> `watch_task` returns the
+2. **Voice test** (`/voiceqa watch`): user speaks to Freefall, which drives `Google Chrome for Testing` -> `watch_task` returns the
    finished task with its captured evidence -> Claude runs the checks -> report.
 3. **Bug**: trace to file and line -> regression test in the project's e2e that fails before the
    fix -> bug sinks.

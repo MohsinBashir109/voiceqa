@@ -4,6 +4,7 @@ CLAUDE.md — commands and rules for every agent; keep under 60 lines
 filemap.md — this index; update when adding or moving files
 docs/SPEC.md — what voiceqa is, stack, architecture, checks, safety, definition of done
 docs/PLAN.md — ordered tasks with tier, dependencies, verification and status
+docs/spike-chrome.md — task 3 findings: why Chrome for Testing, launch flags, capture limits
 docs/private/ — gitignored; test-bed project details (TESTBED.md)
 .gitignore — Python, uv, editors, docs/private/, .voiceqa/runs/
 pyproject.toml — package metadata, deps, extras, dev group, ruff/mypy/pytest/coverage config
@@ -16,8 +17,16 @@ src/voiceqa/__init__.py — package version (source for hatchling dynamic versio
 src/voiceqa/py.typed — PEP 561 marker: the package ships type hints
 src/voiceqa/cli.py — Typer app: --version, doctor (stub), mcp
 src/voiceqa/mcp_server.py — FastMCP server "voiceqa": build() factory and stdio run(); ping tool
+src/voiceqa/chrome.py — launch Chrome for Testing on ~/.voiceqa/browser-profile, find it again, loopback only
+src/voiceqa/capture.py — Recorder: CDP attach; calls, console, page errors, screenshots; steps and time windows
+src/voiceqa/redact.py — secret redaction for headers, URLs, JSON bodies and free text
+scripts/spike_capture.py — task 3 spike: record while a person clicks, write OUT_DIR/summary.json on Ctrl+C
 tests/test_cli.py — CLI tests via CliRunner: --version, doctor, mcp wiring
 tests/test_mcp_server.py — ping via FastMCP instance; `voiceqa mcp` over stdio with the SDK client
+tests/test_redact.py — secret key names, headers, URLs, JSON and text redaction
+tests/test_chrome.py — loopback guard, port-file discovery, launch failures (no real browser)
+tests/test_capture.py — step grouping, time windows, summary, recorder handlers with fakes (no browser)
+tests/test_capture_live.py — live: headless Chrome for Testing on a local page, clicks recorded end to end
 .claude-plugin/marketplace.json — plugin marketplace "voiceqa" listing ./plugin
 plugin/.claude-plugin/plugin.json — Claude Code plugin manifest
 plugin/.mcp.json — registers the voiceqa MCP server (`voiceqa mcp`)
