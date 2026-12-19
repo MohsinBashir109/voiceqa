@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Docs build
+site/
+
+# Dashboard build
+node_modules/
+dashboard/dist/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+
+# Private and run data
+docs/private/
+.voiceqa/runs/
+.env
+.env.*
+!.env.example

@@ -1,0 +1,167 @@
+# voiceqa build plan
+
+Ordered tasks. Each names its tier, what it waits for, and how it is verified. Status is kept
+here so a resumed session can continue. Spec: `docs/SPEC.md`. Test bed: `docs/private/TESTBED.md`.
+
+| # | Task | Tier | After | Status |
+|---|---|---|---|---|
+| 1 | Scaffold | Medium | - | todo |
+| 2 | CI, release and community files | Light | 1 | todo |
+| 3 | Spike: shared Chrome and capture | Heavy | 1 | todo |
+| 4 | Spike: Freefall in the loop | Heavy | 3, user installs Freefall | todo |
+| 5 | Doctor | Medium | 3 | todo |
+| 6 | Profile and `init` | Careful | 1 | todo |
+| 7 | Run store and evidence folders | Careful | 3 | todo |
+| 8 | Read-only database access | Careful | 6 | todo |
+| 9 | Consistency check (API, screen, database) | Careful | 7, 8 | todo |
+| 10 | API mode checks | Careful | 7 | todo |
+| 11 | Rules catalog | Careful | 9 | todo |
+| 12 | UI and navigation checks | Careful | 7 | todo |
+| 13 | Known answers | Careful | 9 | todo |
+| 14 | Voice watch loop (MCP `watch_task`) | Careful | 4, 7 | todo |
+| 15 | E2E adapters and regression test support | Heavy | 6 | todo |
+| 16 | Bug sinks | Medium | 7 | todo |
+| 17 | The skill (`SKILL.md`) and project skill | Careful | 9-16 | todo |
+| 18 | Example app with its own e2e | Medium | 1 | todo |
+| 19 | Test-bed acceptance | Heavy | 17 | todo |
+| 20 | Dashboard (design first, by the orchestrator) | Careful | 19 | todo |
+| 21 | Deployed environments | Careful | 19 | todo |
+| 22 | Docs site and release prep | Medium | 21 | todo |
+| 23 | Publish | orchestrator, needs the user's yes | 22 | todo |
+
+## 1. Scaffold
+`pyproject.toml` (PEP 621, hatchling, src layout, `requires-python >= 3.11`), `uv.lock`, ruff,
+mypy strict, pytest with asyncio and coverage, pre-commit (ruff, mypy, gitleaks). Package
+`src/voiceqa/` with `__init__.py` (version), `py.typed`, `cli.py` (Typer: `--version`, `doctor`
+stub, `mcp`), `mcp_server.py` (FastMCP with one `ping` tool). Plugin skeleton under `plugin/`
+(`.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` at repo root,
+`skills/voiceqa/SKILL.md` stub, `.mcp.json` running `voiceqa mcp`). README skeleton, MIT LICENSE.
+Verify: `uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest`
+all pass; `uv run voiceqa --version`; `uv run voiceqa mcp` answers an MCP `initialize` and
+lists `ping` (test with the SDK's stdio client).
+
+## 2. CI, release and community files
+GitHub Actions: lint, types, tests on 3.11-3.13 for macOS and Ubuntu; CodeQL; Dependabot (pip,
+actions); release on tag via PyPI Trusted Publishing with attestations; actions pinned to commit
+SHAs. CONTRIBUTING, SECURITY, CODE_OF_CONDUCT, CHANGELOG (Keep a Changelog), issue and PR
+templates. Approved by the user for this repo only. Verify: `actionlint` clean; YAML parses.
+Nothing is pushed.
+
+## 3. Spike: shared Chrome and capture
+`chrome.py`: launch Chrome with a dedicated `--user-data-dir` (Chrome refuses a debugging port
+on the default profile) and `--remote-debugging-port`, find a running one again, refuse
+non-loopback. `capture.py`: attach with Playwright `connect_over_cdp`; record every request and
+response (method, URL, status, headers minus secrets, JSON body), console messages and page
+errors, and a screenshot on demand, grouped into named steps; survive navigation and new tabs.
+Spike script `scripts/spike_capture.py`: launch, wait while a person clicks, write what it saw.
+Verify with unit tests on a local test page (offline), then on the test-bed app with a person
+clicking: every `/api/` call appears with its body. Report findings that change the design.
+
+## 4. Spike: Freefall in the loop
+Blocked until the user installs Freefall and grants its permissions (we never install it).
+`freefall.py`: MCP client to `freefall mcp` (stdio); list tasks, follow one task to its end
+(`freefall_tasks`, `freefall_task_status`), read mode; pin the tested Freefall version and
+report a mismatch. Spike: user says one request; voiceqa captures that task's window from the
+shared Chrome. Verify: one spoken test-bed task yields its API calls and screenshots, delimited
+by the task's start and end.
+
+## 5. Doctor
+`voiceqa doctor`: Python, uv, Chrome, Freefall (installed, version, readiness.json problems),
+Playwright browsers, database driver and reachability (read-only), e2e command present, profile
+valid. Plain-language fix for each problem; exit code 1 when blocking. Verify: tests with fakes
+for each failure.
+
+## 6. Profile and `init`
+pydantic models for the profile in SPEC.md; load with line-precise errors. `voiceqa init`
+detects stack (package.json, React Router, Express; pyproject, Django/FastAPI/Flask), e2e
+runner and results format, local database URL from `.env`/docker-compose, then writes
+`.voiceqa/profile.toml`, `.voiceqa/.gitignore` (runs/), the `.mcp.json` entry (merged, never
+overwriting other servers) and `.claude/skills/voiceqa/SKILL.md`. Never touches other files.
+Verify: tests on fixture projects (Playwright-TS, pytest, custom command runner).
+
+## 7. Run store and evidence folders
+Run folder layout from the plan page (`run.json`, `steps/`, `video.webm`, `api/`,
+`network.har`, `ui/`, `db/`, `console.log`, `checks.json`, `report.md`); SQLite index; redaction
+of secrets before writing; retention (30 runs or 2 GB); `voiceqa runs list|show|prune`.
+Verify: a captured run reopens without voiceqa; redaction tests.
+
+## 8. Read-only database access
+`db.py`: SQLAlchemy Core; read-only transaction per query (Postgres `SET TRANSACTION READ ONLY`,
+MySQL `START TRANSACTION READ ONLY`, SQLite `mode=ro`); host allow-list (loopback unless the
+environment chose deployed and the user confirmed); schema/search_path setting; row and time
+limits. Verify: writes refused on each engine; non-local refused; tests with SQLite and a
+Postgres service in CI.
+
+## 9. Consistency check
+Field map format (screen label or selector -> API JSON path -> format) and SQL per response in
+the catalog; tolerant comparison (percent vs fraction, rounding, thousands separators, dates,
+currency). Verdicts with evidence links. Verify: unit tests for formats; planted mismatch caught
+on the example app.
+
+## 10. API mode checks
+Filters, pagination, search, sorting, cross-screen totals, as in the plan. Verify: example app
+with planted broken filter and pagination is caught; correct app passes.
+
+## 11. Rules catalog
+Rule format (id, statement, check type, scope, status proposed/accepted), generic rules for
+every app, evaluator over captured runs. Verify: mixed-category planted response caught; a
+proposed rule never fails a run.
+
+## 12. UI and navigation checks
+Route list from React Router config or crawl; dead links, wrong routes, refresh on deep links,
+Back, redirect loops, dead controls (no DOM change and no request), stuck spinners, React
+errors, layout at three widths, axe-core. Verify: planted dead link, dead button and stuck
+spinner on the example app are reported with screenshots.
+
+## 13. Known answers
+Case format (inputs, expected outputs, source, signed_by, signed_at), snapshots kept apart from
+signed-off cases, runner that only writes where `writes` allows. Verify: planted calculation
+bug in the example app passes consistency and is caught here.
+
+## 14. Voice watch loop
+MCP `watch_task`: wait for the next finished Freefall task, return its text, outcome, captured
+evidence and run id; `capture_start/stop`, `db_query`, `run_e2e`, `report_bug`, `doctor` tools.
+Verify: fake Freefall in tests; one real voice task on the test bed.
+
+## 15. E2E adapters and regression test support
+Adapters: JUnit XML, Playwright, pytest, Cypress, command (exit code + patterns). Run the
+project's suite, parse results, return failures with artifacts. For a bug, give the skill the
+project's example test and conventions so the new test matches the project's style, and run it
+to show it fails before the fix. Verify: fixture projects per adapter; the test bed's own suite
+parsed correctly.
+
+## 16. Bug sinks
+markdown (always), GitHub Issues (`gh`), command hook with `{title}` `{report}` placeholders;
+dry-run flag. Verify: tests with fakes; nothing posted without confirmation.
+
+## 17. The skill
+`plugin/skills/voiceqa/SKILL.md` and the project skill template: first run, watch, check, e2e,
+bug path, deployed-database question, rule and known-answer sign-off. Written to the spec; the
+orchestrator reviews wording. Verify: walk the first-run flow on the example app.
+
+## 18. Example app
+`examples/shop/`: small Python (FastAPI or Flask) + SQLite app with a React-free HTML UI or a
+tiny React page, list with filters and pagination, a computed total, and its own Playwright
+e2e. Switches to plant each kind of bug. Verify: its e2e passes clean and fails per planted bug.
+
+## 19. Test-bed acceptance
+Run every pass criterion against the test bed and the example app. Report each as pass or fail
+with evidence. Fix by returning tasks, not by editing the test bed.
+
+## 20. Dashboard
+Orchestrator designs it first (mockups for approval), then implementation: React + Vite + TS in
+`dashboard/`, built into `src/voiceqa/ui_static/`; `voiceqa ui` serves it on 127.0.0.1 with a
+token and streams runs with SSE. Verify: a mismatch shows red with its cause while a run is going.
+
+## 21. Deployed environments
+Database question per run (local / deployed read-only / none), `writes` enforcement, saved
+sessions per environment, deployed commit detection for code tracing. Verify: staging API-mode
+run passes; a production write is refused.
+
+## 22. Docs site and release prep
+MkDocs Material: install, first run, profile reference, adapters, safety. Version 0.1.0,
+changelog. Verify: `mkdocs build --strict`.
+
+## 23. Publish
+Only after the user's explicit yes at that moment: create the GitHub repo under the user's
+account, push, tag, release to PyPI via Trusted Publishing.
