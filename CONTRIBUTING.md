@@ -23,7 +23,7 @@ uv run voiceqa --help
 
 ## Tests run offline
 
-The default test run must not touch the network, a real Chrome, Freefall or any database. A test
+The default test run must not touch the network, a real browser or any database. A test
 that needs one of those is marked `@pytest.mark.live` and is skipped by default.
 
 ## Pull requests

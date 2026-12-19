@@ -69,7 +69,7 @@ examples/shop/      tiny example app (Python + SQLite) with its own e2e
 ```
 
 Rules:
-- Only `freefall.py` imports or calls Freefall. A Freefall change touches one file.
+- Only `driver.py` drives the browser for the agent.
 - Only `db.py` opens database connections. It refuses writes and non-allowed hosts.
 - MCP tools and CLI commands are thin; logic lives in the modules.
 - Nothing is read from or written to a project except `.voiceqa/`, `.mcp.json`,
