@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Literal
 
 import typer
 
@@ -173,3 +173,37 @@ def e2e_run(
     typer.echo(json.dumps(asdict(result), indent=2) if as_json else e2e.render(result))
     if not result.ok:
         raise typer.Exit(1)
+
+
+bug_app = typer.Typer(no_args_is_help=True, help="File bug reports.")
+app.add_typer(bug_app, name="bug")
+
+
+@bug_app.command("file")
+def bug_file(
+    report: Annotated[Path, typer.Argument(help="A report voiceqa wrote under .voiceqa/bugs/.")],
+    sink: Annotated[str, typer.Option("--sink", help="github or command.")] = "github",
+    yes: Annotated[bool, typer.Option("--yes", help="Post it, not just plan.")] = False,
+    project: ProjectOption = Path(),
+) -> None:
+    """File a bug report to GitHub Issues or the profile's command."""
+    import shlex
+
+    from voiceqa.bugs import BugError, file_report
+    from voiceqa.profile import Bugs, ProfileError, load
+
+    if sink not in ("github", "command"):
+        raise typer.BadParameter("use github or command", param_hint="--sink")
+    target: Literal["github", "command"] = "github" if sink == "github" else "command"
+    profile_path = project / ".voiceqa" / "profile.toml"
+    try:
+        bugs = load(profile_path).bugs if profile_path.exists() else Bugs()
+        result = file_report(target, report, project, bugs, confirmed=yes)
+    except (BugError, ProfileError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    command = shlex.join(result.argv or [])
+    if not result.done:
+        typer.echo(f"Would run: {command}\nRun again with --yes to post it.")
+        return
+    typer.echo(result.output or f"Posted with: {command}")

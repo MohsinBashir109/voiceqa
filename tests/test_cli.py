@@ -45,3 +45,10 @@ def test_runs_list_empty_then_show_missing(tmp_path: Path) -> None:
 def test_e2e_run_without_profile_exits_2(tmp_path: Path) -> None:
     result = runner.invoke(app, ["e2e", "run", "--project", str(tmp_path)])
     assert result.exit_code == 2
+
+
+def test_bug_file_rejects_unknown_sink(tmp_path: Path) -> None:
+    report = tmp_path / "r.md"
+    report.write_text("# Broken total\n")
+    result = runner.invoke(app, ["bug", "file", str(report), "--sink", "jira", "-C", str(tmp_path)])
+    assert result.exit_code == 2

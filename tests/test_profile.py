@@ -36,6 +36,7 @@ example_test = "e2e/cart.spec.ts"
 [bugs]
 sinks = ["markdown", "github", "command"]
 command = "my-tracker create --title {title} --body-file {report}"
+labels = ["bug", "voiceqa"]
 """
 
 
@@ -49,6 +50,7 @@ def test_sample_loads_and_round_trips(tmp_path: Path) -> None:
     profile = loads(SAMPLE)
     assert profile.database["local"].db_schema == "public"
     assert profile.environments["prod"].writes == "observe"
+    assert profile.bugs.labels == ["bug", "voiceqa"]
     text = dump(profile)
     assert loads(text) == profile
     assert dump(loads(text)) == text
@@ -61,6 +63,7 @@ def test_defaults() -> None:
     profile = loads('[project]\nname = "x"\n')
     assert profile == Profile.model_validate({"project": {"name": "x"}})
     assert profile.bugs.sinks == ["markdown"]
+    assert profile.bugs.labels == []
     assert profile.e2e is None
 
 

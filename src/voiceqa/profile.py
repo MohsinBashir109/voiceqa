@@ -102,6 +102,7 @@ class E2E(_Strict):
 class Bugs(_Strict):
     sinks: list[Literal["markdown", "github", "command"]] = ["markdown"]
     command: str | None = None
+    labels: list[str] = []
 
     @model_validator(mode="after")
     def _command_sink_needs_command(self) -> "Bugs":
