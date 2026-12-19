@@ -114,7 +114,7 @@ async def browser(tmp_path: Path) -> AsyncIterator[Path]:
 
 @pytest.fixture
 async def driver(browser: Path, tmp_path: Path) -> AsyncIterator[Driver]:
-    drv = Driver(browser, headless=True, shots_dir=tmp_path)
+    drv = Driver(browser, headless=True, shots_dir=tmp_path, confirm_seconds=1)
     yield drv
     await drv.close()
     # Detaching must leave the browser running for the person watching it.
@@ -240,10 +240,14 @@ async def test_a_delete_button_is_refused_and_dry_run_changes_nothing(
     snap = (await driver.snapshot())["untrusted_page_text"]
     delete = ref(snap, 'button "Delete"')
 
-    refused = await driver.click(delete)
-    assert (refused["ok"], refused["verdict"]) == (False, "deny")
-    assert refused["error"].startswith('button "Delete" reads as "Delete"')
-    assert "companion (task 25)" in refused["error"]
+    refused = await driver.click(delete)  # nobody answers the companion's question
+    assert (refused["ok"], refused["verdict"], refused["answer"]) == (
+        False,
+        "needs_confirmation",
+        "timeout",
+    )
+    assert refused["error"] == 'button "Delete" reads as "Delete": not done, no answer in time'
+    assert "companion" not in refused  # it was shown
 
     asked = await driver.click(delete, dry_run=True)
     assert (asked["ok"], asked["verdict"]) == (True, "needs_confirmation")

@@ -24,6 +24,9 @@ BROWSER_TOOLS = {
     "browser_press",
     "browser_wait",
     "browser_screenshot",
+    "browser_resume",
+    "run_plan",
+    "run_step",
     "run_summary",
 }
 
@@ -81,6 +84,9 @@ async def test_browser_tools_share_one_driver_made_on_first_use() -> None:
     await call(server, "browser_press", {"key": "Enter"})
     await call(server, "browser_wait", {"text": "Saved", "timeout": 2})
     await call(server, "browser_screenshot", {})
+    await call(server, "run_plan", {"steps": ["Open the shop", "Buy a pen"]})
+    await call(server, "run_step", {"step": 2})
+    await call(server, "browser_resume", {})
     summary = await call(server, "run_summary", {})
 
     assert made == [fake]
@@ -95,6 +101,9 @@ async def test_browser_tools_share_one_driver_made_on_first_use() -> None:
         ("press", ("Enter",), NARROW),
         ("wait_for", ("Saved",), {"network_idle": False, "timeout": 2.0}),
         ("screenshot", (), {}),
+        ("run_plan", (["Open the shop", "Buy a pen"],), {}),
+        ("run_step", (2,), {}),
+        ("resume", (), {}),
     ]
 
 

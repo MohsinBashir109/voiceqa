@@ -2,17 +2,19 @@
 
 Claude Code calls these through the MCP tools while the user watches the window. Every call is
 one recorded step and returns what it caused: API calls, console errors and page errors. Every
-click, type, select and press passes the action gate (`gate.py`) first.
+click, type, select and press passes the action gate (`gate.py`) first; a confirmation is asked in
+the companion (`companion/`), where only the user can answer it.
 Needs the `browser` extra (Playwright).
 """
 
 import asyncio
+import contextlib
 import fcntl
 import json
 import re
 import tempfile
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any, cast
@@ -23,6 +25,7 @@ from playwright.async_api import Error as PlaywrightError
 
 from voiceqa import chrome, gate
 from voiceqa.capture import NetworkCall, Recorder, Step
+from voiceqa.companion import ANSWERS, Companion
 from voiceqa.gate import Policy
 from voiceqa.redact import REDACTED, redact_text, redact_url
 
@@ -44,7 +47,9 @@ _URL_LINE = re.compile(r"^(\s*- /url: )(.+)$", re.M)
 _IS_PASSWORD = "el => el.tagName === 'INPUT' && el.type === 'password'"
 LOCK_FILE = "voiceqa-acting.lock"
 _ENTER = frozenset({"Enter", "NumpadEnter"})
+COMPANION_TARGET = "that is voiceqa's companion: only the user answers it, the driver never does"
 # An overlay, not a style on the element: the page's own styles and layout stay untouched.
+# With ms = 0 it stays until _UNHIGHLIGHT: the target of a question the user has not answered.
 _HIGHLIGHT = """(el, ms) => {
   const r = el.getBoundingClientRect();
   const box = document.createElement('div');
@@ -56,8 +61,11 @@ _HIGHLIGHT = """(el, ms) => {
     pointerEvents: 'none', zIndex: '2147483647',
   });
   document.documentElement.appendChild(box);
-  setTimeout(() => box.remove(), ms);
+  if (ms > 0) setTimeout(() => box.remove(), ms);
 }"""
+_UNHIGHLIGHT = (
+    "() => document.querySelectorAll('[data-voiceqa-highlight]').forEach(n => n.remove())"
+)
 # What the gate needs about an element: its name, the form it would submit and its dialog's text.
 _CONTEXT = """(el) => {
   const typed = n => ['INPUT', 'TEXTAREA', 'SELECT'].includes(n.tagName)
@@ -69,20 +77,27 @@ _CONTEXT = """(el) => {
   const submit = form && form.querySelector(
     'button[type=submit], button:not([type]), input[type=submit], input[type=image]');
   const dialog = el.closest('dialog, [role=dialog], [role=alertdialog]');
+  // The row or item it is in, for the question in the companion: "Delete" on "Order #1042".
+  const row = el.closest('tr, li, article, [role=row], [role=listitem]');
+  const where = row && row.innerText.split(/[\\n\\t]/).map(s => s.trim())
+    .find(s => s && s !== name(el));
   return {
     name: name(el),
     field: typed(el) || el.isContentEditable,
     submit: submit ? name(submit) : null,
     dialog: dialog ? dialog.innerText.slice(0, 2000) : null,
+    where: where ? where.slice(0, 60) : null,
+    companion: !!el.closest('voiceqa-companion'),
   };
 }"""
 _FOCUSED = f"""() => {{
   const el = document.activeElement;
   return el && el !== document.body ? ({_CONTEXT})(el) : null;
 }}"""
-# Counts what an action changes in the document, leaving out the highlight box.
+# Counts what an action changes in the document, leaving out the highlight box and the companion.
 _WATCH = """() => {
-  const ours = n => n.nodeType === 1 && n.hasAttribute('data-voiceqa-highlight');
+  const ours = n => n.nodeType === 1
+    && (n.hasAttribute('data-voiceqa-highlight') || n.localName === 'voiceqa-companion');
   const w = {changes: 0, count: () => { w.changes++; }};
   w.seen = records => {
     for (const r of records) {
@@ -160,6 +175,12 @@ def _press_target(key: str, context: dict[str, Any] | None) -> gate.Target:
     return gate.Target(f"key {key}", "" if context["field"] else base)
 
 
+def _question(verb: str, name: str, context: dict[str, Any] | None) -> str:
+    """The action in words for the companion, e.g. 'Click "Delete" on Order #1042?'."""
+    where = context.get("where") if context else None
+    return f'{verb} "{name}"' + (f" on {where}" if where else "") + "?"
+
+
 def _message(error: Exception) -> str:
     text = redact_text(str(error).strip()) or type(error).__name__
     return text if len(text) <= MAX_ERROR_CHARS else text[:MAX_ERROR_CHARS] + "..."
@@ -206,7 +227,8 @@ class Driver:
 
     Refs such as `e12` come from the last `snapshot` and stay valid until the next snapshot or
     until that tab loads a new document. `policy` is the environment's; a call may only narrow it.
-    Only one driver acts on a browser profile at a time.
+    Only one driver acts on a browser profile at a time. With `companion`, the test browser shows
+    the plan and asks the user to confirm; the user's own input pauses the run, Stop ends it.
     """
 
     def __init__(
@@ -218,6 +240,8 @@ class Driver:
         shots_dir: Path | None = None,
         highlight_seconds: float = 0.4,
         quiet_seconds: float = 0.3,
+        companion: bool = True,
+        confirm_seconds: float = 15.0,
     ) -> None:
         self.profile = profile or chrome.PROFILE_DIR
         self.policy = policy or Policy()
@@ -226,6 +250,7 @@ class Driver:
         self.highlight_seconds = highlight_seconds
         self.quiet_seconds = quiet_seconds
         self.recorder = Recorder()
+        self.companion = Companion(confirm_seconds) if companion else None
         self.endpoint: chrome.Endpoint | None = None
         self._lock = asyncio.Lock()
         self._acting: IO[str] | None = None
@@ -237,7 +262,9 @@ class Driver:
         # The current call's narrowed policy, its gate verdict and, once it acts, what it watches.
         self._active = self.policy
         self._verdict: gate.Verdict | None = None
+        self._answer: str | None = None
         self._effects: _Watch | None = None
+        self._shown: bool | None = None
 
     async def open(self, url: str) -> dict[str, Any]:
         if not _is_web_url(url):
@@ -248,7 +275,7 @@ class Driver:
             self._forget()
             await page.goto(url, timeout=ACTION_TIMEOUT_MS)
 
-        return await self._act(f"open {redact_url(url)}", go)
+        return await self._act(f"open {redact_url(url)}", go, acting=True)
 
     async def snapshot(self) -> dict[str, Any]:
         async def read() -> dict[str, Any]:
@@ -299,6 +326,8 @@ class Driver:
                 subject,
                 target,
                 lambda: target.click(timeout=ACTION_TIMEOUT_MS),
+                context=context,
+                ask=_question("Click", subject.name or subject.label, context),
             )
 
         return await self._act(redact_text(label), do, gated=True, dry_run=dry_run, writes=writes)
@@ -315,18 +344,23 @@ class Driver:
         async def do() -> dict[str, Any]:
             target, element = await self._locate(ref)
             field = _describe(element)
-            if submit:
-                context = await target.evaluate(_CONTEXT, timeout=ACTION_TIMEOUT_MS)
-                subject = _submit_target(field, context)
-            else:
-                subject = gate.Target(field)  # filling a field changes nothing outside the page
+            context = await target.evaluate(_CONTEXT, timeout=ACTION_TIMEOUT_MS)
+            # Filling a field changes nothing outside the page; submitting may.
+            subject = _submit_target(field, context) if submit else gate.Target(field)
 
             async def act() -> None:
                 await target.fill(text, timeout=ACTION_TIMEOUT_MS)
                 if submit:
                     await target.press("Enter", timeout=ACTION_TIMEOUT_MS)
 
-            return await self._gated(f"type into {subject.label}", subject, target, act)
+            return await self._gated(
+                f"type into {subject.label}",
+                subject,
+                target,
+                act,
+                context=context,
+                ask=_question("Submit", context["submit"] or field, context),
+            )
 
         # The typed text is left out of the step name: it may be a password.
         name = f"type {ref}" + (" and submit" if submit else "")
@@ -345,7 +379,14 @@ class Driver:
             async def act() -> None:
                 chosen.extend(await target.select_option(option, timeout=ACTION_TIMEOUT_MS))
 
-            done = await self._gated(f"select {label}", subject, target, act)
+            done = await self._gated(
+                f"select {label}",
+                subject,
+                target,
+                act,
+                context=context,
+                ask=_question("Choose", option, context),
+            )
             return done if done else {"selected": [redact_text(value) for value in chosen]}
 
         return await self._act(f"select {ref}", do, gated=True, dry_run=dry_run, writes=writes)
@@ -355,9 +396,16 @@ class Driver:
     ) -> dict[str, Any]:
         async def do() -> dict[str, Any]:
             page = await self._page()
-            subject = _press_target(key, await page.evaluate(_FOCUSED))
+            focused = await page.evaluate(_FOCUSED)
+            subject = _press_target(key, focused)
+            on = f' on "{focused["name"]}"' if focused and focused.get("name") else ""
             return await self._gated(
-                f"press {subject.label}", subject, None, lambda: page.keyboard.press(key)
+                f"press {subject.label}",
+                subject,
+                None,
+                lambda: page.keyboard.press(key),
+                context=focused,
+                ask=f"Press {key}{on}?",
             )
 
         return await self._act(f"press {key}", do, gated=True, dry_run=dry_run, writes=writes)
@@ -395,7 +443,8 @@ class Driver:
             path = self.shots_dir / f"step-{len(self.recorder.steps)}.png"
             page = await self._page()
             masked = [page.locator("input[type=password]")]
-            shot = await self.recorder.screenshot(path, page, mask=masked)
+            async with self.companion_hidden(page):
+                shot = await self.recorder.screenshot(path, page, mask=masked)
             return {"path": shot.path}
 
         return await self._act("screenshot", shoot, settle=False)
@@ -403,8 +452,45 @@ class Driver:
     def summary(self) -> dict[str, Any]:
         return self.recorder.summary()
 
+    async def run_plan(self, steps: list[str]) -> dict[str, Any]:
+        """Start a run: the companion shows `steps` as a checklist with step 1 current."""
+        if self.companion is None:
+            return {"ok": True, "companion": "off"}
+        await self.companion.set_plan(steps)
+        return {"ok": True, "plan": self.companion.plan, "step": 1}
+
+    async def run_step(self, step: int) -> dict[str, Any]:
+        """Mark plan step `step` (from 1) current; the ones before it show as done."""
+        if self.companion is None:
+            return {"ok": True, "companion": "off"}
+        try:
+            await self.companion.set_step(step)
+        except ValueError as e:
+            return {"ok": False, "error": str(e)} | self.companion.status()
+        return {"ok": True, "step": step} | self.companion.status()
+
+    async def resume(self) -> dict[str, Any]:
+        """Continue after the user took over; a stopped run needs a new `run_plan` instead."""
+        if self.companion is None:
+            return {"ok": True}
+        if self.companion.state == "stopped":
+            return {"ok": False, "error": self.companion.refusal()} | self.companion.status()
+        await self.companion.resume()
+        return {"ok": True}
+
+    @contextlib.asynccontextmanager
+    async def companion_hidden(self, page: Page | None = None) -> AsyncIterator[None]:
+        """Take the companion out of the page meanwhile: for screenshots and axe checks."""
+        if self.companion is None:
+            yield
+            return
+        async with self.companion.hidden(page or await self._page()):
+            yield
+
     async def close(self) -> None:
         """Stop recording and let another session act; the browser stays open for the person."""
+        if self.companion is not None:
+            await self.companion.detach()
         await self.recorder.close()
         if self._acting is not None:
             self._acting.close()  # closing the file releases the lock
@@ -417,6 +503,7 @@ class Driver:
         *,
         settle: bool = True,
         gated: bool = False,
+        acting: bool = False,
         dry_run: bool = False,
         writes: str | None = None,
     ) -> dict[str, Any]:
@@ -426,12 +513,17 @@ class Driver:
             return _refused(name, str(e))
         # Tool calls may arrive together; steps must not overlap or calls land in the wrong one.
         async with self._lock:
+            halted = self.companion.refusal() if self.companion else None
+            if halted and (acting or gated):
+                return _refused(name, halted) | self._status()
             self._active, self._verdict, self._effects = policy, None, None
+            self._answer = None
             step = self.recorder.start_step(name)
             extra: dict[str, Any] = {}
             error = None
             try:
                 await self._guard_writes(await self._ensure())
+                await self._show_companion()
                 extra = await work() or {}
                 if settle:
                     await self._until_quiet(step.start, SETTLE_SECONDS)
@@ -439,6 +531,8 @@ class Driver:
                 error = _message(e)
             if self._verdict is not None:
                 extra["verdict"] = self._verdict.decision
+            if self._answer is not None:
+                extra["answer"] = self._answer
             if gated and policy.dry_run:
                 extra["dry_run"] = True
             if self._effects is not None:
@@ -446,7 +540,7 @@ class Driver:
             self._active = self.policy
             await self.recorder.flush()
             self.recorder.end_step()
-            return (await self._report(name, step, error)) | extra
+            return (await self._report(name, step, error)) | extra | self._status()
 
     async def _gated(
         self,
@@ -454,8 +548,13 @@ class Driver:
         subject: gate.Target,
         target: Locator | None,
         action: Callable[[], Awaitable[Any]],
+        *,
+        context: dict[str, Any] | None,
+        ask: str,
     ) -> dict[str, Any]:
         """Ask the gate, then act, refuse, or in a dry run only say what would happen."""
+        if context and context.get("companion"):
+            raise DriverError(COMPANION_TARGET)
         if target is not None:
             await self._highlight(target)
         policy = self._active
@@ -466,12 +565,52 @@ class Driver:
             if self._verdict.decision == "allow":
                 return {"would_do": redact_text(doing)}
             return {"would_ask": redact_text(self._verdict.reason)}
-        self._verdict = gate.decide(policy, subject)
-        if self._verdict.decision != "allow":
+        self._verdict = gate.check(policy, subject)
+        if self._verdict.decision == "needs_confirmation":
+            await self._confirm(subject, target, ask)
+        elif self._verdict.decision != "allow":
             raise DriverError(self._verdict.reason)
+        # The user may have taken over or stopped while the target was being shown.
+        halted = self.companion.refusal() if self.companion else None
+        if halted:
+            raise DriverError(halted)
         self._effects = await self._watch_effects()
-        await action()
+        if self.companion is None:
+            await action()
+            return {}
+        async with self.companion.acting(await self._page()):
+            await action()
         return {}
+
+    async def _confirm(self, subject: gate.Target, target: Locator | None, ask: str) -> None:
+        """The user answers in the companion; anything but Allow once is a refusal."""
+        if self.companion is None or not self._shown:
+            self._verdict = gate.decide(self._active, subject)
+            raise DriverError(self._verdict.reason)
+        reason = cast(gate.Verdict, self._verdict).reason
+        page = await self._page()
+        if target is not None:
+            with contextlib.suppress(PlaywrightError):
+                await target.evaluate(_HIGHLIGHT, 0, timeout=2000)
+        try:
+            answer = await self.companion.confirm(ask)
+        finally:
+            with contextlib.suppress(PlaywrightError):
+                await page.evaluate(_UNHIGHLIGHT)
+        self._answer = answer
+        if answer != "allow":
+            raise DriverError(f"{reason}: not done, {ANSWERS[answer]}")
+
+    async def _show_companion(self) -> None:
+        self._shown = None
+        if self.companion is not None:
+            self._shown = await self.companion.show(await self._page())
+
+    def _status(self) -> dict[str, Any]:
+        if self.companion is None:
+            return {}
+        unavailable = {"companion": "unavailable"} if self._shown is False else {}
+        return self.companion.status() | unavailable
 
     async def _report(self, name: str, step: Step, error: str | None) -> dict[str, Any]:
         seen = self.recorder.between(step.start, step.end)
@@ -560,7 +699,7 @@ class Driver:
         self._hold_lock()
         context = self.recorder.context
         if context is not None and context.browser is not None and context.browser.is_connected():
-            return context
+            return await self._with_companion(context)
         if context is not None:
             await self.recorder.close()  # the browser was closed: start it again
         self._forget()
@@ -568,7 +707,12 @@ class Driver:
             chrome.ensure_running, self.profile, headless=self.headless
         )
         await self.recorder.attach(self.endpoint.http_url)
-        return cast(BrowserContext, self.recorder.context)
+        return await self._with_companion(cast(BrowserContext, self.recorder.context))
+
+    async def _with_companion(self, context: BrowserContext) -> BrowserContext:
+        if self.companion is not None:
+            await self.companion.attach(context)
+        return context
 
     async def _page(self) -> Page:
         context = await self._ensure()

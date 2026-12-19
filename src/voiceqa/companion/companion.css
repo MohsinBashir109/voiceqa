@@ -1,0 +1,143 @@
+:host {
+  all: initial !important;
+  display: block !important;
+  position: fixed !important;
+  right: 16px !important;
+  bottom: 16px !important;
+  width: 250px !important;
+  z-index: 2147483647 !important;
+  pointer-events: none !important;
+}
+
+.panel {
+  --surface: #ffffff;
+  --text: #1d1d1f;
+  --muted: #6e6e73;
+  --border: rgba(0, 0, 0, 0.18);
+  --button: #f2f2f4;
+  --danger: #c4282d;
+  --on-danger: #ffffff;
+  --focus: #2563eb;
+  box-sizing: border-box;
+  width: 250px;
+  padding: 12px;
+  border: 0.5px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.14);
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  text-align: left;
+  pointer-events: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  .panel {
+    --surface: #2c2c2e;
+    --text: #f2f2f7;
+    --muted: #a1a1a6;
+    --border: rgba(255, 255, 255, 0.2);
+    --button: #3a3a3c;
+    --danger: #e5484d;
+    --focus: #6ea8fe;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  }
+}
+
+.title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.muted {
+  margin: 2px 0 0;
+  color: var(--muted);
+}
+
+.ask {
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
+}
+
+ol {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+li {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
+li.done {
+  color: var(--muted);
+}
+
+li.current {
+  font-weight: 600;
+}
+
+.mark {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+}
+
+.mark svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hint {
+  margin: 8px 0 0;
+  color: var(--muted);
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.row.split {
+  justify-content: space-between;
+  margin-top: 8px;
+  color: var(--muted);
+}
+
+button {
+  box-sizing: border-box;
+  min-height: 28px;
+  padding: 4px 12px;
+  border: 0.5px solid var(--border);
+  border-radius: 8px;
+  background: var(--button);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+button.danger {
+  border-color: transparent;
+  background: var(--danger);
+  color: var(--on-danger);
+  font-weight: 600;
+}
+
+button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

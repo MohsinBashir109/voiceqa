@@ -17,7 +17,7 @@ Decision = Literal["allow", "needs_confirmation", "deny"]
 
 WRITES: tuple[Writes, ...] = ("allow", "test-accounts", "observe")  # loosest to strictest
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-NO_COMPANION = "needs your confirmation; confirmations need the companion (task 25)"
+NO_COMPANION = "needs your confirmation, and the companion that asks you is not on this page"
 
 # Adapted from Freefall (MIT), src/freefall/decide/local.py: RISKY and BACKS_OUT.
 # Word forms are spelled out so "postcard", "payload" or "Deleted items" never match, and
@@ -127,7 +127,7 @@ def check(policy: Policy, target: Target) -> Verdict:
 
 
 def decide(policy: Policy, target: Target) -> Verdict:
-    """The verdict for acting now: with no companion to ask the user, a confirmation is a no."""
+    """The verdict when no companion can ask the user: a confirmation is a no."""
     verdict = check(policy, target)
     if verdict.decision != "needs_confirmation":
         return verdict

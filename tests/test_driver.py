@@ -1,20 +1,22 @@
 import asyncio
+import contextlib
 import itertools
 import json
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from playwright.async_api import BrowserContext
+from playwright.async_api import BrowserContext, Page
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from voiceqa import chrome, driver
 from voiceqa.capture import ConsoleEntry, NetworkCall, PageError
+from voiceqa.companion import BINDING, Answer, Companion, _Tab
 from voiceqa.driver import Driver
 from voiceqa.gate import NO_COMPANION, Policy
 from voiceqa.redact import REDACTED
@@ -182,6 +184,12 @@ class FakeContext:
     async def route(self, url: str, handler: Callable[[Any], Any]) -> None:
         self.routes.append(handler)
 
+    def on(self, event: str, handler: Callable[[Any], Any]) -> None:
+        pass
+
+    async def new_cdp_session(self, page: FakePage) -> None:
+        raise PlaywrightError("no CDP in a fake browser")
+
 
 @pytest.fixture(autouse=True)
 def private_profile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -192,6 +200,7 @@ def private_profile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def attached(page: FakePage | None = None, **options: Any) -> tuple[Driver, FakePage]:
     page = page or FakePage()
+    options.setdefault("companion", False)
     drv = Driver(highlight_seconds=0.001, quiet_seconds=0.01, **options)
     drv.recorder._context = cast(BrowserContext, FakeContext([page]))
     return drv, page
@@ -515,7 +524,7 @@ def gated(**options: Any) -> tuple[Driver, FakePage]:
     return attached(page, **options)
 
 
-async def test_a_destructive_click_is_refused_until_the_companion_exists() -> None:
+async def test_a_destructive_click_is_refused_without_the_companion() -> None:
     drv, page = gated()
     await drv.snapshot()
     result = await drv.click("e3")
@@ -781,3 +790,196 @@ class FakeRoute:
 
     async def fallback(self) -> None:
         self.outcome = "fallback"
+
+
+class FakeCompanion(Companion):
+    """The real state machine; the page side is faked: it shows, and answers with `answer`."""
+
+    def __init__(self, shown: bool = True, answer: Answer = "allow") -> None:
+        super().__init__(confirm_seconds=0.05)
+        self.shown, self.answer = shown, answer
+        self.asked: list[str] = []
+        self.hidden_for: list[str] = []
+
+    async def attach(self, context: BrowserContext) -> None:
+        pass
+
+    async def show(self, page: Page) -> bool:
+        return self.shown
+
+    async def confirm(self, words: str) -> Answer:
+        self.asked.append(words)
+        return self.answer
+
+    @contextlib.asynccontextmanager
+    async def hidden(self, page: Page) -> AsyncIterator[None]:
+        self.hidden_for.append("shot")
+        yield
+
+
+def with_companion(
+    where: str | None = None, **options: Any
+) -> tuple[Driver, FakePage, FakeCompanion]:
+    drv, page = gated()
+    page.contexts["e3"] = {**IN_DIALOG, "where": where}
+    fake = FakeCompanion(**options)
+    drv.companion = fake
+    return drv, page, fake
+
+
+def user(companion: Companion, kind: str, **fields: Any) -> None:
+    event = {"type": kind, "token": companion.token, **fields}
+    companion._on_message(_Tab(), {"name": BINDING, "payload": json.dumps(event)})
+
+
+async def test_allow_once_in_the_companion_lets_a_destructive_click_through() -> None:
+    drv, page, fake = with_companion("Order #1042")
+    await drv.snapshot()
+    windows: list[bool] = []
+    page.effect = lambda: windows.append(fake.window)
+    result = await drv.click("e3")
+    assert (result["ok"], result["verdict"], result["answer"]) == (
+        True,
+        "needs_confirmation",
+        "allow",
+    )
+    assert fake.asked == ['Click "Delete" on Order #1042?']
+    assert page.actions == [("highlight", "e3", 1), ("highlight", "e3", 0), ("click", "e3")]
+    assert windows == [True]  # the click ran inside an action window
+    assert fake.window is False
+    assert "companion" not in result
+
+
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        ("dont", "you chose Don't"),
+        ("timeout", "no answer in time"),
+        ("escape", "you pressed Escape"),
+        ("stop", "you stopped the run"),
+        ("takeover", "you took over"),
+    ],
+)
+async def test_any_other_answer_refuses(answer: Answer, said: str) -> None:
+    drv, page, _ = with_companion(answer=answer)
+    await drv.snapshot()
+    result = await drv.click("e3")
+    assert (result["ok"], result["verdict"], result["answer"]) == (
+        False,
+        "needs_confirmation",
+        answer,
+    )
+    assert result["error"] == f'button "Delete" reads as "Delete": not done, {said}'
+    assert not any(a[0] == "click" for a in page.actions)
+
+
+async def test_a_companion_that_cannot_show_means_no() -> None:
+    drv, _, fake = with_companion(shown=False)
+    await drv.snapshot()
+    result = await drv.click("e3")
+    assert (result["verdict"], result["companion"]) == ("deny", "unavailable")
+    assert result["error"] == f'button "Delete" reads as "Delete": {NO_COMPANION}'
+    assert fake.asked == []
+
+
+async def test_typing_and_keys_ask_in_words() -> None:
+    drv, page, fake = with_companion()
+    await drv.snapshot()
+    assert (await drv.type("e7", "hi", submit=True))["answer"] == "allow"
+    page.focused = {"name": "Remove item"}
+    assert (await drv.press("Enter"))["ok"]
+    page.contexts["e6"] = {}
+    assert (await drv.select("e6", "Delete selected"))["ok"]
+    assert fake.asked == [
+        'Submit "Send"?',
+        'Press Enter on "Remove item"?',
+        'Choose "Delete selected"?',
+    ]
+
+
+async def test_the_driver_never_acts_on_the_companion() -> None:
+    drv, page, _ = with_companion()
+    await drv.snapshot()
+    page.contexts["e5"] = {"companion": True}
+    clicked = await drv.click("e5")
+    assert (clicked["ok"], clicked["error"]) == (False, driver.COMPANION_TARGET)
+    page.focused = {"name": "Allow once", "companion": True}
+    pressed = await drv.press("Enter")
+    assert pressed["error"] == driver.COMPANION_TARGET
+    assert page.keyboard.pressed == []
+    assert not any(a[0] == "click" for a in page.actions)
+
+
+async def test_a_takeover_pauses_actions_but_not_reading() -> None:
+    drv, page, fake = with_companion()
+    await drv.snapshot()
+    user(fake, "takeover", how="click")
+    flags = {"paused": True, "user_took_over": True, "reason": "you clicked in the test browser"}
+    steps = len(drv.recorder.steps)
+    for call in (
+        drv.click("e4"),
+        drv.type("e7", "x"),
+        drv.select("e6", "a"),
+        drv.press("Tab"),
+        drv.open("http://127.0.0.1:8000/"),
+    ):
+        refused = await call
+        assert not refused["ok"]
+        assert refused["error"].startswith("paused: you clicked in the test browser.")
+        assert refused.items() >= flags.items()
+    assert len(drv.recorder.steps) == steps  # refused before anything ran
+    assert page.actions == []
+
+    read = await drv.snapshot()
+    assert read["ok"]
+    assert read.items() >= flags.items()
+    assert (await drv.resume()) == {"ok": True}
+    assert (await drv.click("e4"))["ok"]
+
+
+async def test_a_takeover_while_the_target_is_shown_stops_the_action() -> None:
+    drv, page, fake = with_companion()
+    await drv.snapshot()
+
+    async def grabbed(target: Any) -> None:
+        user(fake, "takeover", how="key")
+
+    drv._highlight = grabbed  # type: ignore[method-assign]
+    result = await drv.click("e4")
+    assert (result["ok"], result["paused"]) == (False, True)
+    assert result["error"].startswith("paused: you typed in the test browser.")
+    assert not any(a[0] == "click" for a in page.actions)
+
+
+async def test_a_stopped_run_refuses_until_a_new_plan() -> None:
+    drv, _, fake = with_companion()
+    user(fake, "stop", how="escape")
+    stopped = await drv.press("Tab")
+    assert stopped["stopped"] is True
+    assert "the run was stopped: you pressed Escape twice" in stopped["error"]
+    resumed = await drv.resume()
+    assert (resumed["ok"], resumed["stopped"]) == (False, True)
+
+    planned = await drv.run_plan(["Open the shop", "Delete the order"])
+    assert planned == {"ok": True, "plan": ["Open the shop", "Delete the order"], "step": 1}
+    assert (await drv.run_step(2)) == {"ok": True, "step": 2}
+    assert fake.step == 1
+    bad = await drv.run_step(5)
+    assert (bad["ok"], bad["error"]) == (False, "step must be from 1 to 2, not 5")
+    assert (await drv.press("Tab"))["ok"]
+
+
+async def test_screenshots_never_show_the_companion(tmp_path: Path) -> None:
+    drv, _, fake = with_companion()
+    drv.shots_dir = tmp_path
+    assert (await drv.screenshot())["ok"]
+    assert fake.hidden_for == ["shot"]
+
+
+async def test_without_a_companion_the_run_tools_are_harmless() -> None:
+    drv, _ = attached()
+    assert (await drv.run_plan(["a"])) == {"ok": True, "companion": "off"}
+    assert (await drv.run_step(1)) == {"ok": True, "companion": "off"}
+    assert (await drv.resume()) == {"ok": True}
+    async with drv.companion_hidden():
+        pass
