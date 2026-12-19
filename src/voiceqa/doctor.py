@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 from voiceqa import chrome, db
+from voiceqa.e2e import check_e2e
 
 Status = Literal["ok", "warn", "fail"]
 
@@ -113,6 +114,7 @@ def run_checks(cwd: Path | None = None, browser_profile: Path = chrome.PROFILE_D
         *check_drivers(),
         check_profile(cwd or Path.cwd()),
         *db.check_database(cwd or Path.cwd()),
+        check_e2e(cwd or Path.cwd()),
     ]
 
 

@@ -1,0 +1,38 @@
+<testsuites id="" name="" tests="4" failures="1" skipped="1" errors="0" time="7.512">
+<testsuite name="cart.spec.ts" timestamp="2026-12-01T10:00:00.000Z" hostname="chromium" tests="3" failures="1" skipped="1" time="5.1" errors="0">
+<testcase name="cart › adds an item" classname="cart.spec.ts" time="1.204">
+</testcase>
+<testcase name="cart › shows the total" classname="cart.spec.ts" time="2.871">
+<failure message="cart.spec.ts:14:5 shows the total" type="FAILURE">
+<![CDATA[  [chromium] › cart.spec.ts:14:5 › cart › shows the total
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    Expected: "$42.00"
+    Received: "$40.00"
+
+      at /work/shop/e2e/cart.spec.ts:18:41
+]]>
+</failure>
+<system-out>
+<![CDATA[
+[[ATTACHMENT|test-results/cart-shows-the-total-chromium/test-failed-1.png]]
+
+[[ATTACHMENT|test-results/cart-shows-the-total-chromium/trace.zip]]
+]]>
+</system-out>
+<system-err>
+<![CDATA[request sent with Authorization: Bearer fakefakefakefake
+]]>
+</system-err>
+</testcase>
+<testcase name="cart › applies a coupon" classname="cart.spec.ts" time="0">
+<skipped>
+</skipped>
+</testcase>
+</testsuite>
+<testsuite name="login.spec.ts" timestamp="2026-12-01T10:00:05.000Z" hostname="chromium" tests="1" failures="0" skipped="0" time="1.5" errors="0">
+<testcase name="login › signs in" classname="login.spec.ts" time="1.5">
+</testcase>
+</testsuite>
+</testsuites>

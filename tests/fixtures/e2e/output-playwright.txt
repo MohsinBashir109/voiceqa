@@ -1,0 +1,20 @@
+Running 2 tests using 1 worker
+
+  ✓  1 [chromium] › cart.spec.ts:5:5 › cart › adds an item (1.2s)
+  ✘  2 [chromium] › cart.spec.ts:14:5 › cart › shows the total (2.9s)
+
+  1) [chromium] › cart.spec.ts:14:5 › cart › shows the total
+
+    Error: expect(locator).toHaveText(expected) failed
+
+    attachment #1: screenshot (image/png)
+    test-results/cart-shows-the-total-chromium/test-failed-1.png
+
+    attachment #2: trace (application/zip)
+    test-results/cart-shows-the-total-chromium/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/cart-shows-the-total-chromium/trace.zip
+
+  1 failed
+  1 passed (4.1s)

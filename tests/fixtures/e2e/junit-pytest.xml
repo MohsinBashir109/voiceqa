@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="1" skipped="1" tests="5" time="2.345" timestamp="2026-12-01T10:00:00.000000+00:00" hostname="ci"><testcase classname="e2e.test_cart" name="test_adds_item" time="0.812" /><testcase classname="e2e.test_cart.TestTotals" name="test_total[coupon]" time="0.411"><failure message="AssertionError: assert '$40.00' == '$42.00'">page = &lt;Page url='http://localhost:5173/cart'&gt;
+
+    def test_total(page):
+&gt;       assert page.text == "$42.00"
+E       AssertionError: assert '$40.00' == '$42.00'
+
+e2e/test_cart.py:21: AssertionError</failure><system-out>session token=fakefakefake loaded</system-out></testcase><testcase classname="e2e.test_login" name="test_signs_in" time="0.002"><error message="failed on setup with &quot;ConnectionError: server not running&quot;">ConnectionError: server not running</error></testcase><testcase classname="e2e.test_login" name="test_later" time="0.000"><skipped type="pytest.skip" message="not built yet">e2e/test_login.py:30: not built yet</skipped></testcase><testcase classname="test_home" name="test_opens" time="not-a-number" /></testsuite></testsuites>

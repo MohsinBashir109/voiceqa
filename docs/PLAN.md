@@ -21,7 +21,7 @@ here so a resumed session can continue. Spec: `docs/SPEC.md`. Test bed: `docs/pr
 | 12 | UI and navigation checks | Careful | 7 | todo |
 | 13 | Known answers | Careful | 9 | todo |
 | 14 | Voice loop and MCP tools | Careful | 4, 7, 24, 25 | todo |
-| 15 | E2E adapters and regression test support | Heavy | 6 | todo |
+| 15 | E2E adapters and regression test support | Heavy | 6 | done |
 | 16 | Bug sinks | Medium | 7 | todo |
 | 17 | The skill (`SKILL.md`) and project skill | Careful | 9-16, 24, 25 | todo |
 | 18 | Example app with its own e2e | Medium | 1 | todo |

@@ -40,3 +40,8 @@ def test_runs_list_empty_then_show_missing(tmp_path: Path) -> None:
     assert "No runs yet." in result.output
     missing = runner.invoke(app, ["runs", "show", "nope", "-C", str(tmp_path)])
     assert missing.exit_code == 1
+
+
+def test_e2e_run_without_profile_exits_2(tmp_path: Path) -> None:
+    result = runner.invoke(app, ["e2e", "run", "--project", str(tmp_path)])
+    assert result.exit_code == 2

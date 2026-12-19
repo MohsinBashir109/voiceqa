@@ -86,7 +86,7 @@ def test_run_checks_covers_every_check(tmp_path: Path, monkeypatch: pytest.Monke
     checks = doctor.run_checks(cwd=tmp_path, browser_profile=tmp_path / "no-browser")
     names = [c.name for c in checks]
     assert names[:5] == ["Python", "uv", "Playwright", "Chrome for Testing", "Test browser"]
-    assert names[-1] == "Project profile"
+    assert names[-2:] == ["Project profile", "E2E command"]
     assert len(checks) == 9
 
 

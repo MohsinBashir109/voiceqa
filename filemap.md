@@ -47,3 +47,9 @@ src/voiceqa/store.py — run folders (.voiceqa/runs/<id>/) and the SQLite index;
 tests/test_store.py — run folder layout, planted-secret scan, index, prune, symlink refusal
 src/voiceqa/db.py — the only app-database connection: single-read parser, read-only transactions, loopback allow-list, limits, redacted errors
 tests/test_db.py — SQLite reads; writes refused by parser and database; hosts, schema, limits; live Postgres if VOICEQA_TEST_PG_URL
+src/voiceqa/e2e/results.py — E2E result models; JUnit XML and pass/fail line adapters; scrub, artifact paths
+src/voiceqa/e2e/runner.py — run the profile's e2e command: presets, one-test selection, timeout, capped redacted output
+src/voiceqa/e2e/regression.py — conventions for a new test in the project's style; prove_fails_then_passes
+src/voiceqa/e2e/check.py — doctor check: the profile's e2e command can start
+tests/test_e2e_*.py — JUnit and line adapters, runner selection, timeouts, redaction, conventions
+tests/fixtures/e2e/ — JUnit and runner output samples

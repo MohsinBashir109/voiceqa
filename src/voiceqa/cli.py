@@ -144,3 +144,32 @@ def runs_prune(
 def runs_reindex(project: ProjectOption = Path()) -> None:
     """Rebuild the run index from the run folders."""
     typer.echo(f"Indexed {_run_store(project).reindex()} runs.")
+
+
+e2e_app = typer.Typer(no_args_is_help=True, help="Run the project's end-to-end tests.")
+app.add_typer(e2e_app, name="e2e")
+
+
+@e2e_app.command("run")
+def e2e_run(
+    test: Annotated[
+        str | None, typer.Option("--test", help="Run one test: a name, or a spec file path.")
+    ] = None,
+    project: ProjectOption = Path(),
+    timeout: Annotated[float, typer.Option(help="Seconds before the run is stopped.")] = 1200,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the result as JSON.")] = False,
+) -> None:
+    """Run the profile's e2e command and report its tests."""
+    import json
+    from dataclasses import asdict
+
+    from voiceqa import e2e
+
+    try:
+        result = e2e.run(project, e2e.profile_e2e(project), test=test, timeout=timeout)
+    except e2e.E2EError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from None
+    typer.echo(json.dumps(asdict(result), indent=2) if as_json else e2e.render(result))
+    if not result.ok:
+        raise typer.Exit(1)

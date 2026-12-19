@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="Mocha Tests" time="3.2000" tests="2" failures="1">
+  <testsuite name="Root Suite" timestamp="2026-12-01T10:00:00" tests="0" file="cypress/e2e/cart.cy.js" time="0.0000" failures="0">
+  </testsuite>
+  <testsuite name="Cart" timestamp="2026-12-01T10:00:00" tests="2" time="3.2000" failures="1">
+    <testcase name="Cart adds an item" time="1.1000" classname="adds an item">
+    </testcase>
+    <testcase name="Cart shows the total" time="2.1000" classname="shows the total">
+      <failure message="Timed out retrying after 4000ms: expected '$40.00' to equal '$42.00'" type="AssertionError"><![CDATA[AssertionError: Timed out retrying after 4000ms: expected '$40.00' to equal '$42.00'
+    at Context.eval (webpack:///./cypress/e2e/cart.cy.js:9:28)]]></failure>
+    </testcase>
+  </testsuite>
+</testsuites>

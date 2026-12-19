@@ -1,0 +1,18 @@
+Env: dev   Target: http://localhost:5173
+Running 4 test(s)
+
+Session: signed in and saved it for the next run (.auth/state.json)
+
+  PASS  cart_total — Cart totals add up
+  FAIL  coupon_apply — Coupon lowers the total
+        expected total 38.00, saw 40.00
+        [console] TypeError: cannot read properties of undefined
+  PASS  login_redirect — Sign in lands on the dashboard
+  FAIL  report_export
+        download never started
+
+2/4 passed.
+
+Artifacts: /work/shop/e2e/artifacts/2026-12-01T10-00-00
+  steps/ (screenshots) · trace.zip · network.har · run.log
+  Open the trace:  python3 -m playwright show-trace /work/shop/e2e/artifacts/2026-12-01T10-00-00/trace.zip
