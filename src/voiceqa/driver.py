@@ -24,7 +24,7 @@ from playwright.async_api import BrowserContext, Locator, Page, Route
 from playwright.async_api import Error as PlaywrightError
 
 from voiceqa import chrome, gate
-from voiceqa.capture import NetworkCall, Recorder, Step
+from voiceqa.capture import Captured, NetworkCall, Recorder, Step
 from voiceqa.companion import ANSWERS, Companion
 from voiceqa.gate import Policy
 from voiceqa.redact import REDACTED, redact_text, redact_url
@@ -126,6 +126,10 @@ _UNWATCH = """() => {
 
 class DriverError(RuntimeError):
     pass
+
+
+# Called after every recorded step with what it captured and the result returned for it.
+StepHook = Callable[[Step, Captured, dict[str, Any]], None]
 
 
 @dataclass
@@ -251,6 +255,7 @@ class Driver:
         self.quiet_seconds = quiet_seconds
         self.recorder = Recorder()
         self.companion = Companion(confirm_seconds) if companion else None
+        self.on_step: StepHook | None = None
         self.endpoint: chrome.Endpoint | None = None
         self._lock = asyncio.Lock()
         self._acting: IO[str] | None = None
@@ -487,6 +492,61 @@ class Driver:
         async with self.companion.hidden(page or await self._page()):
             yield
 
+    def use_policy(self, policy: Policy) -> None:
+        """The environment's policy for the run that starts now; calls may still narrow it."""
+        self.policy = self._active = policy
+
+    @contextlib.asynccontextmanager
+    async def reading(self, *, navigate: bool = False) -> AsyncIterator[Page]:
+        """The current tab, between actions, for a check to read or (navigate=True) visit by GET.
+
+        Navigating is refused while the user has the browser (paused) or stopped the run.
+        """
+        async with self._lock:
+            halted = self.companion.refusal() if self.companion else None
+            if navigate and halted:
+                raise DriverError(halted)
+            await self._guard_writes(await self._ensure())
+            yield await self._page()
+
+    async def request(self, method: str, url: str, body: Any = None) -> tuple[int, Any]:
+        """One API request with the test browser's cookies, outside any step; (status, JSON).
+
+        A request that cannot be sent raises ConnectionError, so callers treat it as unreachable.
+        """
+        if not _is_web_url(url):
+            raise DriverError(f"only http and https URLs can be requested: {redact_url(url)}")
+        if self.policy.blocks(method, url):
+            raise DriverError(f'{method} {redact_url(url)}: writes = "observe" blocks it')
+        async with self._lock:
+            context = await self._ensure()
+            try:
+                response = await context.request.fetch(
+                    url, method=method, data=body, timeout=ACTION_TIMEOUT_MS
+                )
+            except PlaywrightError as e:
+                raise ConnectionError(_message(e)) from None
+            try:
+                parsed = await response.json()
+            except (PlaywrightError, ValueError):
+                parsed = None  # not JSON: the status still says what happened
+            finally:
+                await response.dispose()
+            return response.status, parsed
+
+    async def ask(self, question: str) -> str:
+        """Ask the user Allow once or Don't in the companion; anything but "allow" is a no."""
+        if self.companion is None:
+            return "unavailable"
+        async with self._lock:
+            if self.companion.state in ("paused", "stopped"):
+                return "takeover" if self.companion.state == "paused" else "stop"
+            await self._ensure()
+            await self._show_companion()
+            if not self._shown:
+                return "unavailable"
+            return await self.companion.confirm(question)
+
     async def close(self) -> None:
         """Stop recording and let another session act; the browser stays open for the person."""
         if self.companion is not None:
@@ -540,7 +600,10 @@ class Driver:
             self._active = self.policy
             await self.recorder.flush()
             self.recorder.end_step()
-            return (await self._report(name, step, error)) | extra | self._status()
+            result = (await self._report(name, step, error)) | extra | self._status()
+            if self.on_step is not None:
+                self.on_step(step, self.recorder.between(step.start, step.end), result)
+            return result
 
     async def _gated(
         self,

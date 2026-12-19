@@ -29,6 +29,19 @@ BROWSER_TOOLS = {
     "run_step",
     "run_summary",
 }
+RUN_TOOLS = {
+    "run_start",
+    "run_end",
+    "check_consistency",
+    "check_api",
+    "check_rules",
+    "check_ui",
+    "check_known",
+    "db_query",
+    "run_e2e",
+    "report_bug",
+    "doctor",
+}
 
 
 async def call(server: Any, tool: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -145,7 +158,7 @@ async def test_stdio_server_answers_initialize_and_ping() -> None:
         assert init.serverInfo.name == "voiceqa"
 
         tools = await session.list_tools()
-        assert {tool.name for tool in tools.tools} >= {"ping", *BROWSER_TOOLS}
+        assert {tool.name for tool in tools.tools} == {"ping", *BROWSER_TOOLS, *RUN_TOOLS}
 
         result = await session.call_tool("ping", {})
         assert not result.isError

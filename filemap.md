@@ -82,3 +82,5 @@ examples/shop/.voiceqa/catalog/rules/ — shop rules: categories never mix, summ
 src/voiceqa/checks/known.py — known answers: signed cases, snapshots (drift only), sign, run_case gated by Policy (observe, dry run, DELETE needs confirmation)
 tests/test_known.py — case format and errors, pass/fail/tolerance, snapshots only warn, sign, observe, dry run, DELETE hold; live: shop clean vs calc
 examples/shop/.voiceqa/known-answers/order-discount.toml — signed-off discount case (POST /api/orders, total 204.00)
+tests/test_mcp_tools.py — run tools in process with a fake driver and SQLite: lifecycle, one run at a time, database ask, each check recorded, db_query refusals, report_bug posts only after Allow
+tests/test_mcp_live.py — live: a spoken flow on the example shop through the MCP tools, clean and with the calc bug

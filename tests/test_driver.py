@@ -983,3 +983,122 @@ async def test_without_a_companion_the_run_tools_are_harmless() -> None:
     assert (await drv.resume()) == {"ok": True}
     async with drv.companion_hidden():
         pass
+
+
+# --- wiring for the MCP server: step hook, policy, reading, requests, questions ---------------
+
+
+async def test_every_step_is_handed_to_the_hook_with_its_result() -> None:
+    drv, page = attached()
+    seen: list[tuple[str, int, dict[str, Any]]] = []
+    drv.on_step = lambda step, captured, result: seen.append(
+        (step.name, len(captured.calls), result)
+    )
+    page.effect = lambda: drv.recorder.calls.append(api_call("/api/items"))
+    await drv.snapshot()
+    clicked = await drv.click("e5")
+    assert [(name, calls) for name, calls, _ in seen] == [("snapshot", 0), ("click e5", 1)]
+    assert seen[1][2] is clicked
+    refused = await drv.open("file:///etc/passwd")
+    assert not refused["ok"]
+    assert len(seen) == 2  # refused before a step began
+
+
+async def test_use_policy_swaps_the_environment_policy() -> None:
+    drv, _ = attached()
+    drv.use_policy(Policy(writes="observe"))
+    assert drv.policy.writes == drv._active.writes == "observe"
+    await drv.snapshot()
+    result = await drv.click("e5", writes="allow")
+    assert not result["ok"]
+    assert "looser" in result["error"]
+
+
+async def test_reading_hands_over_the_page_and_refuses_to_navigate_when_paused() -> None:
+    drv, page, fake = with_companion()
+    async with drv.reading() as read:
+        assert cast(Any, read) is page
+    user(fake, "takeover", how="click")
+    async with drv.reading() as read:
+        assert cast(Any, read) is page  # reading only is fine
+    with pytest.raises(driver.DriverError, match="paused: you clicked"):
+        async with drv.reading(navigate=True):
+            pass
+
+
+@dataclass
+class FakeAPIResponse:
+    status: int
+    text: str
+    disposed: bool = False
+
+    async def json(self) -> Any:
+        return json.loads(self.text)
+
+    async def dispose(self) -> None:
+        self.disposed = True
+
+
+@dataclass
+class FakeAPIRequest:
+    response: FakeAPIResponse | None
+    sent: list[tuple[str, str, Any]] = field(default_factory=list)
+
+    async def fetch(self, url: str, method: str, data: Any, timeout: float) -> FakeAPIResponse:
+        self.sent.append((method, url, data))
+        if self.response is None:
+            raise PlaywrightError("connect ECONNREFUSED 127.0.0.1:8077")
+        return self.response
+
+
+def requesting(response: FakeAPIResponse | None) -> tuple[Driver, FakeAPIRequest]:
+    drv, page = attached()
+    fake = FakeAPIRequest(response)
+    cast(Any, page.context).request = fake
+    return drv, fake
+
+
+async def test_request_sends_with_the_browser_session() -> None:
+    drv, fake = requesting(FakeAPIResponse(201, '{"id": 7}'))
+    assert await drv.request("POST", "http://127.0.0.1:8077/api/orders", {"qty": 1}) == (
+        201,
+        {"id": 7},
+    )
+    assert fake.sent == [("POST", "http://127.0.0.1:8077/api/orders", {"qty": 1})]
+    assert cast(FakeAPIResponse, fake.response).disposed
+    assert drv.recorder.steps == []  # a check's request is not a driver step
+
+    drv, fake = requesting(FakeAPIResponse(500, "<html>oops"))
+    assert await drv.request("GET", "http://127.0.0.1:8077/") == (500, None)
+
+
+async def test_request_refusals() -> None:
+    drv, fake = requesting(None)
+    with pytest.raises(ConnectionError, match="ECONNREFUSED"):
+        await drv.request("GET", "http://127.0.0.1:8077/api/x")
+    with pytest.raises(driver.DriverError, match="only http and https"):
+        await drv.request("GET", "file:///etc/passwd")
+    drv.use_policy(Policy(writes="observe"))
+    with pytest.raises(driver.DriverError, match="observe"):
+        await drv.request("DELETE", "http://127.0.0.1:8077/api/orders/7")
+    assert len(fake.sent) == 1
+
+
+async def test_ask_needs_the_user_in_the_companion() -> None:
+    drv, _ = attached()
+    assert await drv.ask("Post it?") == "unavailable"
+
+    drv, _, fake = with_companion()
+    assert await drv.ask("Post it?") == "allow"
+    assert fake.asked == ["Post it?"]
+
+    drv, _, fake = with_companion(shown=False)
+    assert await drv.ask("Post it?") == "unavailable"
+    assert fake.asked == []
+
+    drv, _, fake = with_companion()
+    user(fake, "takeover", how="key")
+    assert await drv.ask("Post it?") == "takeover"
+    user(fake, "stop", how="button")
+    assert await drv.ask("Post it?") == "stop"
+    assert fake.asked == []
