@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from typer.testing import CliRunner
 
@@ -19,3 +21,14 @@ def test_mcp_command_runs_server(monkeypatch: pytest.MonkeyPatch) -> None:
     result = runner.invoke(app, ["mcp"])
     assert result.exit_code == 0
     assert calls == ["run"]
+
+
+def test_init_dry_run_writes_nothing(tmp_path: Path) -> None:
+    result = runner.invoke(app, ["init", str(tmp_path), "--dry-run"])
+    assert result.exit_code == 0
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_init_missing_folder(tmp_path: Path) -> None:
+    result = runner.invoke(app, ["init", str(tmp_path / "nope")])
+    assert result.exit_code == 2

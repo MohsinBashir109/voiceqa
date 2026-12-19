@@ -10,7 +10,7 @@ here so a resumed session can continue. Spec: `docs/SPEC.md`. Test bed: `docs/pr
 | 3 | Spike: shared Chrome and capture | Heavy | 1 | done |
 | 4 | Spike: Claude drives the test browser | Heavy | 3 | todo |
 | 5 | Doctor | Medium | 3 | done |
-| 6 | Profile and `init` | Careful | 1 | todo |
+| 6 | Profile and `init` | Careful | 1 | done |
 | 7 | Run store and evidence folders | Careful | 3 | todo |
 | 8 | Read-only database access | Careful | 6 | todo |
 | 9 | Consistency check (API, screen, database) | Careful | 7, 8 | todo |

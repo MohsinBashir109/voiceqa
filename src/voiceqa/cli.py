@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -43,6 +44,25 @@ def doctor(
         typer.echo(format_table(checks))
     if failed:
         raise typer.Exit(1)
+
+
+@app.command("init")
+def init_project(
+    path: Annotated[Path, typer.Argument(help="Project folder.")] = Path(),
+    yes: Annotated[bool, typer.Option("--yes", help="Replace files that already exist.")] = False,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Show the plan and write nothing.")
+    ] = False,
+) -> None:
+    """Detect the project's setup and write its voiceqa files."""
+    from voiceqa import init
+
+    try:
+        report = init.run(path, yes=yes, dry_run=dry_run)
+    except NotADirectoryError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from None
+    typer.echo(init.render(report))
 
 
 @app.command()
