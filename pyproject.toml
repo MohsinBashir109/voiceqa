@@ -1,0 +1,81 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "voiceqa"
+dynamic = ["version"]
+description = "Test any web app by voice: checks that the screen, the API and the database agree."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "voiceqa contributors" }]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Quality Assurance",
+    "Topic :: Software Development :: Testing",
+    "Typing :: Typed",
+]
+dependencies = [
+    "typer>=0.12",
+    "pydantic>=2",
+    "mcp>=1.30,<2",
+    "tomli-w>=1.0",
+]
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.1"]
+mysql = ["pymysql>=1.1"]
+browser = ["playwright>=1.45"]
+sql = ["sqlalchemy>=2"]
+all = ["voiceqa[postgres,mysql,browser,sql]"]
+
+[project.scripts]
+voiceqa = "voiceqa.cli:app"
+
+[dependency-groups]
+dev = [
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=5",
+    "pre-commit>=3.8",
+]
+
+[tool.hatch.version]
+path = "src/voiceqa/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/voiceqa"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "C4", "PT", "PTH"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["live: needs a real browser, Freefall or database; skipped by default"]
+addopts = "-m 'not live' --cov=voiceqa --cov-report=term-missing --cov-fail-under=85"
+
+[tool.coverage.run]
+source = ["voiceqa"]

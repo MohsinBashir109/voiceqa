@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "voiceqa": {
+      "command": "voiceqa",
+      "args": ["mcp"]
+    }
+  }
+}

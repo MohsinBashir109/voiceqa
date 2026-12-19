@@ -5,7 +5,7 @@ here so a resumed session can continue. Spec: `docs/SPEC.md`. Test bed: `docs/pr
 
 | # | Task | Tier | After | Status |
 |---|---|---|---|---|
-| 1 | Scaffold | Medium | - | todo |
+| 1 | Scaffold | Medium | - | done |
 | 2 | CI, release and community files | Light | 1 | todo |
 | 3 | Spike: shared Chrome and capture | Heavy | 1 | todo |
 | 4 | Spike: Freefall in the loop | Heavy | 3, user installs Freefall | todo |

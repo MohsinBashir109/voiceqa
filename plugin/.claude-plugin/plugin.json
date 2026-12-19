@@ -1,0 +1,9 @@
+{
+  "name": "voiceqa",
+  "description": "Test any web app by voice: screen, API and database must agree.",
+  "version": "0.0.1",
+  "author": {
+    "name": "voiceqa contributors"
+  },
+  "license": "MIT"
+}
