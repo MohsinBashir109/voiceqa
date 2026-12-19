@@ -42,6 +42,7 @@ class Environment(_Strict):
     url: str = Field(min_length=1)
     database: Literal["local", "ask", "none"] = "none"
     writes: Literal["allow", "test-accounts", "observe"] = "observe"
+    confirm: bool = True
 
     @field_validator("url")
     @classmethod

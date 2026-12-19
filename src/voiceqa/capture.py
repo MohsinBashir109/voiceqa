@@ -7,7 +7,7 @@ Events carry wall-clock times, so steps and windows signalled by another agent l
 import asyncio
 import json
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -15,6 +15,7 @@ from typing import Any
 from playwright.async_api import (
     BrowserContext,
     ConsoleMessage,
+    Locator,
     Page,
     Playwright,
     Request,
@@ -201,10 +202,12 @@ class Recorder:
             "screenshots": tagged(self.screenshots),
         }
 
-    async def screenshot(self, path: Path, page: Page | None = None) -> Screenshot:
-        """Capture `page`, or the tab the person is looking at."""
+    async def screenshot(
+        self, path: Path, page: Page | None = None, *, mask: Sequence[Locator] = ()
+    ) -> Screenshot:
+        """Capture `page`, or the tab the person is looking at, with `mask` painted over."""
         page = page or await self.active_page()
-        await page.screenshot(path=path)
+        await page.screenshot(path=path, mask=mask)
         shot = Screenshot(time.time(), self._tab(page), str(path), redact_url(page.url))
         self.screenshots.append(shot)
         return shot

@@ -287,7 +287,7 @@ class FakePage:
             raise PlaywrightError("Execution context was destroyed")
         return self.visibility
 
-    async def screenshot(self, path: Path) -> None:
+    async def screenshot(self, path: Path, mask: Any = ()) -> None:
         path.write_bytes(b"\x89PNG")
 
 

@@ -9,7 +9,7 @@ here so a resumed session can continue. Spec: `docs/SPEC.md`. Test bed: `docs/pr
 | 2 | CI, release and community files | Light | 1 | done |
 | 3 | Spike: shared Chrome and capture | Heavy | 1 | done |
 | 4 | Spike: Claude drives the test browser | Careful | 3 | done |
-| 24 | Action gate, dry-run and writes enforcement | Careful | 4, 6 | todo |
+| 24 | Action gate, dry-run and writes enforcement | Careful | 4, 6 | done |
 | 25 | Companion in the test browser (orchestrator designs first) | Careful | 4, 24 | todo |
 | 5 | Doctor | Medium | 3 | done |
 | 6 | Profile and `init` | Careful | 1 | done |

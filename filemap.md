@@ -53,3 +53,5 @@ src/voiceqa/e2e/regression.py — conventions for a new test in the project's st
 src/voiceqa/e2e/check.py — doctor check: the profile's e2e command can start
 tests/test_e2e_*.py — JUnit and line adapters, runner selection, timeouts, redaction, conventions
 tests/fixtures/e2e/ — JUnit and runner output samples
+src/voiceqa/gate.py — action gate: risky names and dialog text (from Freefall, MIT), verdicts, Policy (writes/confirm/dry_run, narrow only), observe blocks every non-GET request
+tests/test_gate.py — gate rules: word forms, back-out exempt, dialog text, observe on every host, confirm=false, no widening

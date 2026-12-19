@@ -16,6 +16,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from voiceqa import chrome, driver
 from voiceqa.capture import ConsoleEntry, NetworkCall, PageError
 from voiceqa.driver import Driver
+from voiceqa.gate import NO_COMPANION, Policy
 from voiceqa.redact import REDACTED
 
 SNAPSHOT = """- generic [ref=e1]:
@@ -27,6 +28,9 @@ SNAPSHOT = """- generic [ref=e1]:
   - link "Reset" [ref=e6] [cursor=pointer]:
     - /url: /reset?token=abc
   - paragraph [ref=e7]: Bearer abcdefghijklmnop"""
+
+
+NO_CONTEXT: dict[str, Any] = {"name": "", "field": False, "submit": None, "dialog": None}
 
 
 @dataclass(eq=False)
@@ -44,6 +48,8 @@ class FakeLocator:
             raise PlaywrightError("element is not visible")
 
     async def evaluate(self, expression: str, arg: Any = None, timeout: float = 0) -> Any:
+        if "closest('form')" in expression:
+            return {**NO_CONTEXT, **self.page.contexts.get(self.target, {})}
         if "password" in expression:
             if self.target == "e2" and self.page.unreadable:
                 raise PlaywrightError("detached")
@@ -98,13 +104,29 @@ class FakePage:
     actions: list[tuple[Any, ...]] = field(default_factory=list)
     handlers: dict[str, list[Callable[[Any], None]]] = field(default_factory=dict)
     keyboard: FakeKeyboard = field(default_factory=FakeKeyboard)
-    effect: Callable[[], None] = lambda: None
+    effect: Callable[[], object] = lambda: None
+    contexts: dict[str, dict[str, Any]] = field(default_factory=dict)
+    focused: dict[str, Any] | None = None
+    changes: int | None = 0
+    watching: bool = False
+    masks: list[str] = field(default_factory=list)
+    context: "FakeContext | None" = None
 
     async def title(self) -> str:
         return "Cart"
 
-    async def evaluate(self, expression: str) -> str:
+    async def evaluate(self, expression: str) -> Any:
+        if "__voiceqaWatch" in expression:
+            if "delete window" in expression:
+                return self.changes
+            self.watching, self.changes = True, 0
+            return None
+        if "activeElement" in expression:
+            return self.focused and {**NO_CONTEXT, **self.focused}
         return "visible"
+
+    def locator(self, selector: str) -> FakeLocator:
+        return FakeLocator(self, selector)
 
     async def aria_snapshot(self, mode: str, timeout: float) -> str:
         return self.snapshot_text
@@ -129,7 +151,8 @@ class FakePage:
         for handler in self.handlers.get("domcontentloaded", []):
             handler(self)
 
-    async def screenshot(self, path: Path) -> None:
+    async def screenshot(self, path: Path, mask: list[FakeLocator]) -> None:
+        self.masks = [m.target for m in mask]
         path.write_bytes(b"png")
 
 
@@ -145,11 +168,26 @@ class FakeBrowser:
 class FakeContext:
     pages: list[FakePage]
     browser: FakeBrowser = field(default_factory=FakeBrowser)
+    routes: list[Callable[[Any], Any]] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        for page in self.pages:
+            page.context = self
 
     async def new_page(self) -> FakePage:
-        page = FakePage(url="about:blank")
+        page = FakePage(url="about:blank", context=self)
         self.pages.append(page)
         return page
+
+    async def route(self, url: str, handler: Callable[[Any], Any]) -> None:
+        self.routes.append(handler)
+
+
+@pytest.fixture(autouse=True)
+def private_profile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    # Never lock or touch the real ~/.voiceqa/browser-profile from a test.
+    monkeypatch.setattr(chrome, "PROFILE_DIR", tmp_path / "profile")
+    return tmp_path / "profile"
 
 
 def attached(page: FakePage | None = None, **options: Any) -> tuple[Driver, FakePage]:
@@ -234,6 +272,8 @@ async def test_a_click_reports_what_its_step_caused() -> None:
         ],
         "console_errors": ["save failed (app.js:3)"],
         "page_errors": ["kaboom"],
+        "verdict": "allow",
+        "no_effect": False,
     }
     assert page.actions == [("highlight", "e5", 1), ("click", "e5")]
     steps = {c["url"]: c["step"] for c in drv.summary()["calls"]}
@@ -262,7 +302,7 @@ async def test_snapshot_hides_passwords_and_secrets() -> None:
     result = await drv.snapshot()
     assert result["ok"]
     assert not result["truncated"]
-    text = result["snapshot"]
+    text = result["untrusted_page_text"]
     assert 'textbox "Name" [ref=e2]: ann' in text
     assert f'textbox "Password" [active] [ref=e3]: {REDACTED}' in text
     assert "hunter22" not in text
@@ -273,7 +313,7 @@ async def test_snapshot_hides_passwords_and_secrets() -> None:
 async def test_a_textbox_that_cannot_be_checked_is_hidden() -> None:
     drv, page = attached()
     page.unreadable = True
-    text = (await drv.snapshot())["snapshot"]
+    text = (await drv.snapshot())["untrusted_page_text"]
     assert f'textbox "Name" [ref=e2]: {REDACTED}' in text
 
 
@@ -282,10 +322,10 @@ async def test_a_long_snapshot_is_cut_at_a_line(monkeypatch: pytest.MonkeyPatch)
     drv, _ = attached()
     result = await drv.snapshot()
     assert result["truncated"]
-    assert result["snapshot"] == '- generic [ref=e1]:\n  - textbox "Name" [ref=e2]: ann'
+    assert result["untrusted_page_text"] == '- generic [ref=e1]:\n  - textbox "Name" [ref=e2]: ann'
 
     monkeypatch.setattr(driver, "MAX_SNAPSHOT_CHARS", 5)
-    assert (await drv.snapshot())["snapshot"] == "- gen"
+    assert (await drv.snapshot())["untrusted_page_text"] == "- gen"
 
 
 @pytest.mark.parametrize(
@@ -347,6 +387,7 @@ async def test_type_select_press_and_screenshot(tmp_path: Path) -> None:
     shot = await drv.screenshot()
     assert Path(shot["path"]).read_bytes() == b"png"
     assert Path(shot["path"]).parent == tmp_path
+    assert page.masks == ["input[type=password]"]
     assert "hunter22" not in json.dumps(drv.summary())
 
 
@@ -455,3 +496,288 @@ async def test_close_detaches_the_recorder() -> None:
     drv = Driver()
     await drv.close()
     assert drv.recorder.context is None
+
+
+GATED = """- dialog [ref=e1]:
+  - paragraph [ref=e2]: Delete report 12?
+  - button "Delete" [ref=e3]
+  - button "Cancel" [ref=e4]
+  - button "OK" [ref=e5]
+  - combobox "Bulk action" [ref=e6]
+  - textbox "Message" [ref=e7]"""
+IN_DIALOG = {"dialog": "Delete report 12?"}
+
+
+def gated(**options: Any) -> tuple[Driver, FakePage]:
+    page = FakePage(snapshot_text=GATED)
+    page.contexts = dict.fromkeys(("e3", "e4", "e5", "e6"), IN_DIALOG)
+    page.contexts["e7"] = {"field": True, "submit": "Send", "name": "Message"}
+    return attached(page, **options)
+
+
+async def test_a_destructive_click_is_refused_until_the_companion_exists() -> None:
+    drv, page = gated()
+    await drv.snapshot()
+    result = await drv.click("e3")
+    assert (result["ok"], result["verdict"]) == (False, "deny")
+    assert result["error"] == f'button "Delete" reads as "Delete": {NO_COMPANION}'
+    assert "no_effect" not in result
+    assert page.actions == [("highlight", "e3", 1)]  # shown to the user, never clicked
+
+    ok = await drv.click("e5")  # a plain name inside a risky dialog
+    assert "(the dialog it is in)" in ok["error"]
+
+    cancel = await drv.click("e4")
+    assert (cancel["ok"], cancel["verdict"]) == (True, "allow")
+    assert page.actions[-1] == ("click", "e4")
+
+
+async def test_observe_refuses_and_confirm_false_allows() -> None:
+    drv, page = gated(policy=Policy(writes="observe", confirm=False))
+    await drv.snapshot()
+    assert 'writes = "observe" refuses it' in (await drv.click("e3"))["error"]
+    await drv.close()
+
+    drv, page = gated(policy=Policy(confirm=False))
+    await drv.snapshot()
+    assert (await drv.click("e3"))["verdict"] == "allow"
+    assert page.actions[-1] == ("click", "e3")
+
+
+async def test_a_click_by_role_is_gated_by_its_name() -> None:
+    drv, _ = attached()
+    result = await drv.click(role="button", name="Remove item")
+    assert result["verdict"] == "deny"
+    assert result["error"].startswith('button "Remove item" reads as "Remove"')
+
+
+async def test_a_nameless_target_is_judged_by_its_text() -> None:
+    drv, page = attached(FakePage(snapshot_text="- generic [ref=e1]: Delete account"))
+    page.contexts["e1"] = {"name": "Delete account"}
+    await drv.snapshot()
+    assert (await drv.click("e1"))["verdict"] == "deny"
+
+
+async def test_dry_run_highlights_and_acts_on_nothing() -> None:
+    drv, page = gated()
+    await drv.snapshot()
+    would = await drv.click("e4", dry_run=True)
+    assert would["ok"]
+    assert (would["dry_run"], would["would_do"], would["verdict"]) == (
+        True,
+        'click button "Cancel"',
+        "allow",
+    )
+    ask = await drv.click("e3", dry_run=True)
+    assert (ask["ok"], ask["verdict"]) == (True, "needs_confirmation")
+    assert ask["would_ask"] == 'button "Delete" reads as "Delete"'
+    typed = await drv.type("e7", "hi", dry_run=True)
+    assert typed["would_do"] == 'type into textbox "Message"'
+    assert "no_effect" not in typed
+    assert [a[0] for a in page.actions] == ["highlight"] * 3
+    await drv.close()
+
+    drv, page = gated(policy=Policy(writes="observe", dry_run=True))
+    await drv.snapshot()
+    denied = await drv.click("e3")
+    assert (denied["ok"], denied["verdict"], denied["dry_run"]) == (False, "deny", True)
+    assert ("click", "e4") not in page.actions
+    assert (await drv.press("Enter"))["would_do"] == "press key Enter"
+    assert page.keyboard.pressed == []
+
+
+async def test_arguments_cannot_widen_the_policy() -> None:
+    drv, page = gated(policy=Policy(writes="observe"))
+    await drv.snapshot()
+    steps = len(drv.recorder.steps)
+    for call in (
+        drv.click("e4", writes="allow"),
+        drv.type("e7", "hi", writes="test-accounts"),
+        drv.select("e6", "x", writes="allow"),
+        drv.press("Enter", writes="bogus"),
+    ):
+        result = await call
+        assert not result["ok"]
+        assert "looser" in result["error"] or "must be one of" in result["error"]
+    assert len(drv.recorder.steps) == steps  # refused before anything ran
+    assert page.actions == []
+
+
+async def test_a_call_can_narrow_to_observe_and_block_writes() -> None:
+    drv, page = gated(policy=Policy(origins=frozenset({"http://127.0.0.1:8000"})))
+    await drv.snapshot()
+    context = cast(FakeContext, drv.recorder.context)
+    assert context.routes == []
+    assert (await drv.click("e3", writes="observe"))["error"].endswith('"observe" refuses it')
+    [handler] = context.routes
+
+    post = FakeRoute("POST", "http://127.0.0.1:8000/graphql?token=abc")
+
+    def send_post() -> None:
+        drv.recorder._spawn(handler(post))
+
+    page.effect = send_post
+    result = await drv.click("e4", writes="observe")
+    assert post.outcome == "abort blockedbyclient"
+    assert result["blocked_requests"] == [
+        {"method": "POST", "url": f"http://127.0.0.1:8000/graphql?token={REDACTED}"}
+    ]
+    assert result["no_effect"] is False
+
+    # Back on the environment's own policy the same request goes through.
+    again = FakeRoute("POST", "http://127.0.0.1:8000/graphql")
+    await handler(again)
+    assert again.outcome == "fallback"
+    get = FakeRoute("GET", "http://127.0.0.1:8000/api")
+    drv._active = Policy(writes="observe")
+    await handler(get)
+    assert get.outcome == "fallback"
+    await handler(FakeRoute("POST", "http://127.0.0.1:8000/x", fails=True))  # tab gone: ignored
+
+
+async def test_observe_from_the_start_guards_every_request() -> None:
+    drv, _ = attached(policy=Policy(writes="observe"))
+    await drv.snapshot()
+    await drv.press("Tab")
+    assert len(cast(FakeContext, drv.recorder.context).routes) == 1
+
+
+async def test_submitting_is_gated_like_the_form_submit_button() -> None:
+    drv, page = gated()
+    await drv.snapshot()
+    sent = await drv.type("e7", "hi", submit=True)
+    assert sent["verdict"] == "deny"
+    assert sent["error"].startswith('textbox "Message", submitting with button "Send" reads as')
+    assert not any(a[0] in ("fill", "press") for a in page.actions)
+
+    typed = await drv.type("e7", "hi")
+    assert (typed["ok"], typed["verdict"]) == (True, "allow")
+    assert page.actions[-1] == ("fill", "e7", "hi")
+
+    page.contexts["e7"] = {"field": True, "name": "Search"}
+    assert (await drv.type("e7", "pens", submit=True))["ok"]
+
+
+@pytest.mark.parametrize(
+    ("focused", "key", "verdict"),
+    [
+        (None, "Delete", "deny"),  # nothing focused: Delete may act on a selection
+        (None, "Enter", "allow"),
+        ({"field": True, "name": "Notes"}, "Delete", "allow"),  # editing text
+        ({"field": True, "submit": "Pay now"}, "Enter", "deny"),
+        ({"field": True, "submit": "Save"}, "Control+Enter", "allow"),
+        ({"name": "Remove item"}, "Enter", "deny"),
+        ({"name": "Remove item"}, " ", "deny"),
+        ({"name": "Remove item"}, "Tab", "allow"),
+        ({"name": "Cancel", "dialog": "Delete report 12?"}, "Enter", "allow"),
+    ],
+)
+async def test_keys_are_gated_by_what_they_activate(
+    focused: dict[str, Any] | None, key: str, verdict: str
+) -> None:
+    drv, page = attached()
+    page.focused = focused
+    result = await drv.press(key)
+    assert result["verdict"] == verdict
+    assert page.keyboard.pressed == ([key] if verdict == "allow" else [])
+
+
+async def test_select_is_gated_by_the_option() -> None:
+    drv, page = gated()
+    await drv.snapshot()
+    page.contexts["e6"] = {}
+    denied = await drv.select("e6", "Delete selected")
+    assert denied["verdict"] == "deny"
+    assert "selected" not in denied
+    chosen = await drv.select("e6", "Archive")
+    assert (chosen["ok"], chosen["selected"]) == (True, ["archive"])
+    assert (await drv.select("e6", "Delete selected", dry_run=True))["would_ask"]
+
+
+async def test_a_ref_whose_role_or_name_changed_is_stale() -> None:
+    drv, page = attached()
+    await drv.snapshot()
+    page.snapshot_text = SNAPSHOT.replace('button "Save"', 'button "Delete"')
+    result = await drv.click("e5")
+    assert result["error"] == (
+        'ref e5 is stale: it was button "Save" and is now button "Delete", take a new snapshot'
+    )
+    page.snapshot_text = SNAPSHOT.replace('  - button "Save" [ref=e5]\n', "")
+    assert "stale" in (await drv.click("e5"))["error"]
+    assert not any(a[0] == "click" for a in page.actions)
+
+
+def test_snapshot_elements_keep_quoted_names() -> None:
+    elements = driver._elements('- button "Say \\"hi\\"" [ref=e9]\n- generic [ref=f1e2]: x')
+    assert elements == {"e9": ("button", 'Say "hi"'), "f1e2": ("generic", "")}
+
+
+@pytest.mark.parametrize(
+    ("effect", "no_effect"),
+    [
+        (lambda page: None, True),  # a dead button
+        (lambda page: setattr(page, "changes", 2), False),  # the DOM changed
+        (lambda page: setattr(page, "changes", None), False),  # a new document
+        (lambda page: setattr(page, "url", "http://127.0.0.1:8000/next"), False),
+        (lambda page: page.context.pages.append(FakePage()), False),  # a new tab
+    ],
+)
+async def test_no_effect_says_whether_anything_happened(
+    effect: Callable[[FakePage], object], no_effect: bool
+) -> None:
+    drv, page = attached()
+    await drv.snapshot()
+    page.effect = lambda: effect(page)
+    result = await drv.click("e5")
+    assert result["no_effect"] is no_effect
+    assert page.watching
+
+
+async def test_no_effect_is_left_out_when_it_cannot_be_told() -> None:
+    drv, page = attached()
+    await drv.snapshot()
+
+    async def broken(expression: str) -> Any:
+        raise PlaywrightError("Execution context was destroyed")
+
+    page.evaluate = broken  # type: ignore[method-assign]
+    result = await drv.click("e5")
+    assert result["ok"]
+    assert "no_effect" not in result
+
+
+async def test_one_driver_acts_on_a_profile_at_a_time(private_profile: Path) -> None:
+    first, _ = attached()
+    second, _ = attached()
+    assert (await first.snapshot())["ok"]
+
+    refused = await second.snapshot()
+    assert not refused["ok"]
+    assert refused["error"].startswith("another voiceqa session is driving the test browser")
+    assert (private_profile / driver.LOCK_FILE).exists()
+
+    await first.close()
+    assert (await second.snapshot())["ok"]
+    await second.close()
+    await second.close()  # closing twice is harmless
+
+
+@dataclass
+class FakeRequest:
+    method: str
+    url: str
+
+
+class FakeRoute:
+    def __init__(self, method: str, url: str, fails: bool = False) -> None:
+        self.request = FakeRequest(method, url)
+        self.fails = fails
+        self.outcome: str | None = None
+
+    async def abort(self, reason: str) -> None:
+        if self.fails:
+            raise PlaywrightError("Target page, context or browser has been closed")
+        self.outcome = f"abort {reason}"
+
+    async def fallback(self) -> None:
+        self.outcome = "fallback"
