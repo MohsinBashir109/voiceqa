@@ -9,6 +9,8 @@ here so a resumed session can continue. Spec: `docs/SPEC.md`. Test bed: `docs/pr
 | 2 | CI, release and community files | Light | 1 | done |
 | 3 | Spike: shared Chrome and capture | Heavy | 1 | done |
 | 4 | Spike: Claude drives the test browser | Careful | 3 | done |
+| 24 | Action gate, dry-run and writes enforcement | Careful | 4, 6 | todo |
+| 25 | Companion in the test browser (orchestrator designs first) | Careful | 4, 24 | todo |
 | 5 | Doctor | Medium | 3 | done |
 | 6 | Profile and `init` | Careful | 1 | done |
 | 7 | Run store and evidence folders | Careful | 3 | todo |
@@ -18,16 +20,18 @@ here so a resumed session can continue. Spec: `docs/SPEC.md`. Test bed: `docs/pr
 | 11 | Rules catalog | Careful | 9 | todo |
 | 12 | UI and navigation checks | Careful | 7 | todo |
 | 13 | Known answers | Careful | 9 | todo |
-| 14 | Voice loop and MCP tools | Careful | 4, 7 | todo |
+| 14 | Voice loop and MCP tools | Careful | 4, 7, 24, 25 | todo |
 | 15 | E2E adapters and regression test support | Heavy | 6 | todo |
 | 16 | Bug sinks | Medium | 7 | todo |
-| 17 | The skill (`SKILL.md`) and project skill | Careful | 9-16 | todo |
+| 17 | The skill (`SKILL.md`) and project skill | Careful | 9-16, 24, 25 | todo |
 | 18 | Example app with its own e2e | Medium | 1 | todo |
 | 19 | Test-bed acceptance | Heavy | 17 | todo |
 | 20 | Dashboard (design first, by the orchestrator) | Careful | 19 | todo |
 | 21 | Deployed environments | Careful | 19 | todo |
 | 22 | Docs site and release prep | Medium | 21 | todo |
 | 23 | Publish | orchestrator, needs the user's yes | 22 | todo |
+| 26 | Saved flows: record and replay | Careful | 7, 14, 24 | todo |
+| 27 | Hands-free listen spike | Heavy | 14 | parked |
 
 ## 1. Scaffold
 `pyproject.toml` (PEP 621, hatchling, src layout, `requires-python >= 3.11`), `uv.lock`, ruff,
@@ -66,6 +70,36 @@ and console errors that step caused, so Claude sees cause and effect. Highlight 
 to be clicked for a moment so the watching user can follow. Verify: live test on a local page (open, click, type, read result, calls attributed to
 the right step); then with the user present, one spoken request on the test bed.
 
+## 24. Action gate, dry-run and writes enforcement
+Design source: `docs/freefall-study.md` (sections 1.4, 1.5, 2). `gate.py`, called by `driver.py`
+before every acting tool; verdicts allow, needs_confirmation, deny, with a reason naming the
+target. Risky targets (target or dialog text reads as delete, remove, send, pay, purchase,
+transfer, credentials; adapted from Freefall `decide/local.py` RISKY and BACKS_OUT, attributed),
+back-out buttons (Cancel, Close, Back) exempt. Decided 2026-12-19: on `writes = allow` only those
+destructive targets wait for confirmation; ordinary form submits go through. `writes = observe`
+(production): refuse risky targets and abort non-GET/HEAD/OPTIONS requests to the environment's
+origins at the network layer; `deny` always holds. Profile gains `confirm = true|false` per
+environment. Tool arguments may narrow, never widen. Dry-run resolves and highlights, reports
+"would do" / "would ask", acts on nothing. One acting lock per browser profile. Without the
+companion (task 25) every confirmation is denied; no tool can answer one. Also from the study:
+re-check a ref's role and name before acting (stale otherwise), a `no_effect` flag on each action
+result, snapshot text in a field marked untrusted, password inputs masked in screenshots.
+Verify: unit tests per rule (risky names in several forms, Cancel exempt, GraphQL POST under
+observe), a live test where an observe run's POST never reaches a local server, and a second
+session refused while the lock is held.
+
+## 25. Companion in the test browser
+The orchestrator designs it first and shows mockups for approval. Injected by the driver into
+every page in a closed shadow root: state word, current step, highlight on the target, the plan
+checklist from `run_start`, Stop, and the confirm prompt (countdown; no answer means no).
+Takeover (decided 2026-12-19): a user pointerdown, keydown or wheel outside the driver's action
+windows PAUSES the run; Claude re-snapshots, says what changed and continues when the user says
+so. Esc twice or Stop ends the run. Contract: never in snapshots, evidence screenshots, axe-core
+results or DOM-change counts; pointer events only on its own buttons; the driver refuses to
+target it. Verify: live tests that a driver click on the prompt is refused, a real click outside
+an action window is a takeover, axe and snapshots show no companion node, and a page with a
+strict CSP still shows it or reports plainly that it cannot.
+
 ## 5. Doctor
 `voiceqa doctor`: Python, uv, Chrome for Testing (`playwright install chromium`),
 Playwright browsers, database driver and reachability (read-only), e2e command present, profile
@@ -83,7 +117,8 @@ Verify: tests on fixture projects (Playwright-TS, pytest, custom command runner)
 ## 7. Run store and evidence folders
 Run folder layout from the plan page (`run.json`, `steps/`, `video.webm`, `api/`,
 `network.har`, `ui/`, `db/`, `console.log`, `checks.json`, `report.md`); SQLite index; redaction
-of secrets before writing; retention (30 runs or 2 GB); `voiceqa runs list|show|prune`.
+of secrets before writing; run outcome (`passed`, `failed`, `needs_input`, `unverified`,
+`stopped`, `error`), opaque run ids, per-step `dispatched`/`first_request`/`settled` times; retention (30 runs or 2 GB); `voiceqa runs list|show|prune`.
 Verify: a captured run reopens without voiceqa; redaction tests.
 
 ## 8. Read-only database access
@@ -163,6 +198,16 @@ run passes; a production write is refused.
 ## 22. Docs site and release prep
 MkDocs Material: install, first run, profile reference, adapters, safety. Version 0.1.0,
 changelog. Verify: `mkdocs build --strict`.
+
+## 26. Saved flows
+Record a passed run's driver steps as `.voiceqa/flows/<name>.toml`: action, role, accessible
+name, and values only as `{param}` references (never typed text or secrets; refuse a flow whose
+labels look secret). Replay without a model through the gate; each step must resolve to exactly
+one enabled element; the first unresolved step hands back to Claude with "k of n done". Verify:
+replay on the example app; a changed label hands off; a refused step ends the replay as stopped.
+
+## 27. Hands-free listen spike (parked)
+Only if the user wants hands-free loops after task 19. Voice stays macOS Dictation until then.
 
 ## 23. Publish
 Only after the user's explicit yes at that moment: create the GitHub repo under the user's

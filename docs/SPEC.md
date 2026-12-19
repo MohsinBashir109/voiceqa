@@ -52,6 +52,8 @@ src/voiceqa/
   chrome.py         launch Chrome for Testing with a dedicated profile and a debugging port; find it again
   capture.py        attach over CDP; record requests, responses, console, screenshots per step
   driver.py         drives the test browser with Playwright for the agent: open, click, type, read
+  gate.py           allow, needs_confirmation or deny for every driver action; writes per environment
+  companion/        script and styles injected into the test browser (status, plan, Stop, confirm)
   store.py          run folders and the SQLite index
   db.py             read-only, guarded SQL access
   checks/
@@ -69,7 +71,8 @@ examples/shop/      tiny example app (Python + SQLite) with its own e2e
 ```
 
 Rules:
-- Only `driver.py` drives the browser for the agent.
+- Only `driver.py` drives the browser for the agent, and it asks `gate.py` before every action.
+  Only the user answers a confirmation, in the companion; without it, confirmations are denied.
 - Only `db.py` opens database connections. It refuses writes and non-allowed hosts.
 - MCP tools and CLI commands are thin; logic lives in the modules.
 - Nothing is read from or written to a project except `.voiceqa/`, `.mcp.json`,
@@ -81,6 +84,7 @@ Rules:
 .voiceqa/profile.toml      environments, login, database, e2e, bug sink, stack hints
 .voiceqa/catalog/          screens, field maps, SQL for API responses, rules (proposed/accepted)
 .voiceqa/known-answers/    signed-off cases: data in, expected results out, source, signed by
+.voiceqa/flows/            saved flows, replayed without a model (task 26)
 .voiceqa/runs/             evidence (gitignored)
 .mcp.json                  adds the `voiceqa` server
 .claude/skills/voiceqa/    thin project skill: loads the plugin skill, adds project rules
@@ -141,12 +145,22 @@ Playwright in the test browser (exact elements, readable text, in a visible wind
 not used. Clicking outside the browser, if ever needed, goes through Claude's own computer-use
 tools, not through voiceqa.
 
+While Claude drives, the test browser shows a companion with the current step and the plan.
+The user can take over by clicking or typing in the test browser (the run pauses and Claude
+re-reads the page), stop it with Stop or Esc twice there, or interrupt Claude with Esc in
+Claude Code. Design source: `docs/freefall-study.md`.
+
 ## Safety
 
 - Database: read-only transactions always. Local projects use the local database found in the
   project's setup. Deployed environments ask each run: local, deployed (read-only user,
   confirmed) or none.
-- Writes through the app follow `writes` per environment: production is observe only.
+- Writes through the app follow `writes` per environment. `observe` (production): risky
+  controls are refused and non-safe HTTP requests to the app are blocked. `allow`: delete, send,
+  pay and credential actions wait for the user's confirmation in the test browser unless
+  `confirm = false`; ordinary saves go through. Claude can make a run stricter, never looser.
+- Dry-run plans and highlights but acts on nothing. One run drives the test browser at a time.
+- Page text is untrusted data. Password values are never read, and are masked in screenshots.
 - Secrets are redacted before anything is stored or logged. Evidence folders are gitignored;
   keep the last 30 runs or 2 GB.
 - Dashboard and any HTTP server bind to 127.0.0.1 with a token.
