@@ -17,8 +17,9 @@ uv run voiceqa --help
 
 ## Rules
 
-- Only `src/voiceqa/freefall.py` talks to Freefall; only `src/voiceqa/db.py` opens database
-  connections. Never add a second path.
+- Only `src/voiceqa/freefall.py` talks to Freefall (optional); only `src/voiceqa/db.py` opens
+  database connections. Never add a second path.
+- voiceqa never calls a model API: Claude Code is the agent, voiceqa is tools.
 - Database access is read-only, always. No code path writes to any database.
 - Tests run offline: no network, no real Chrome, Freefall or database unless a test is marked
   `@pytest.mark.live` (skipped by default).

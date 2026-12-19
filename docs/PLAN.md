@@ -8,7 +8,7 @@ here so a resumed session can continue. Spec: `docs/SPEC.md`. Test bed: `docs/pr
 | 1 | Scaffold | Medium | - | done |
 | 2 | CI, release and community files | Light | 1 | done |
 | 3 | Spike: shared Chrome and capture | Heavy | 1 | done |
-| 4 | Spike: Freefall in the loop | Heavy | 3, user installs Freefall | todo |
+| 4 | Spike: Claude drives the test browser | Heavy | 3 | todo |
 | 5 | Doctor | Medium | 3 | todo |
 | 6 | Profile and `init` | Careful | 1 | todo |
 | 7 | Run store and evidence folders | Careful | 3 | todo |
@@ -18,7 +18,7 @@ here so a resumed session can continue. Spec: `docs/SPEC.md`. Test bed: `docs/pr
 | 11 | Rules catalog | Careful | 9 | todo |
 | 12 | UI and navigation checks | Careful | 7 | todo |
 | 13 | Known answers | Careful | 9 | todo |
-| 14 | Voice watch loop (MCP `watch_task`) | Careful | 4, 7 | todo |
+| 14 | Voice loop and MCP tools | Careful | 4, 7 | todo |
 | 15 | E2E adapters and regression test support | Heavy | 6 | todo |
 | 16 | Bug sinks | Medium | 7 | todo |
 | 17 | The skill (`SKILL.md`) and project skill | Careful | 9-16 | todo |
@@ -57,16 +57,19 @@ Spike script `scripts/spike_capture.py`: launch, wait while a person clicks, wri
 Verify with unit tests on a local test page (offline), then on the test-bed app with a person
 clicking: every `/api/` call appears with its body. Report findings that change the design.
 
-## 4. Spike: Freefall in the loop
-Blocked until the user installs Freefall and grants its permissions (we never install it).
-`freefall.py`: MCP client to `freefall mcp` (stdio); list tasks, follow one task to its end
-(`freefall_tasks`, `freefall_task_status`), read mode; pin the tested Freefall version and
-report a mismatch. Check that Freefall finds page elements in `Google Chrome for Testing` (it is not in Freefall's Chromium list; voiceqa passes `--force-renderer-accessibility`). Spike: user says one request; voiceqa captures that task's window from the
-shared Chrome. Verify: one spoken test-bed task yields its API calls and screenshots, delimited
-by the task's start and end.
+## 4. Spike: Claude drives the test browser
+`driver.py` plus MCP tools so the agent can drive the shared test browser step by step: `open`
+(URL), `snapshot` (accessibility tree with stable element refs, visible text, URL), `click`
+(ref or role+name), `type`, `select`, `press`, `wait_for` (text or network idle), `screenshot`.
+Each tool call is one recorded step (`Recorder.start_step`/`end_step`) and returns the API calls
+and console errors that step caused, so Claude sees cause and effect. Highlight the element about
+to be clicked for a moment so the watching user can follow. `freefall.py` (optional): MCP client
+to `freefall mcp` using only `freefall_observe` and `freefall_act`; skip cleanly when Freefall is
+absent. Verify: live test on a local page (open, click, type, read result, calls attributed to
+the right step); then with the user present, one spoken request on the test bed.
 
 ## 5. Doctor
-`voiceqa doctor`: Python, uv, Chrome for Testing (`playwright install chromium`), Freefall (installed, version, readiness.json problems),
+`voiceqa doctor`: Python, uv, Chrome for Testing (`playwright install chromium`), Freefall as optional (installed, version, readiness.json problems; never blocking),
 Playwright browsers, database driver and reachability (read-only), e2e command present, profile
 valid. Plain-language fix for each problem; exit code 1 when blocking. Verify: tests with fakes
 for each failure.
@@ -118,10 +121,11 @@ Case format (inputs, expected outputs, source, signed_by, signed_at), snapshots 
 signed-off cases, runner that only writes where `writes` allows. Verify: planted calculation
 bug in the example app passes consistency and is caught here.
 
-## 14. Voice watch loop
-MCP `watch_task`: wait for the next finished Freefall task, return its text, outcome, captured
-evidence and run id; `capture_start/stop`, `db_query`, `run_e2e`, `report_bug`, `doctor` tools.
-Verify: fake Freefall in tests; one real voice task on the test bed.
+## 14. Voice loop and MCP tools
+Wire every module into the MCP server: run lifecycle (`run_start`/`run_end`), the driver tools,
+`check_*` tools, `db_query`, `run_e2e`, `report_bug`, `doctor`. The skill turns one spoken
+request into steps and checks after each. Verify: MCP stdio tests with fakes; one spoken flow on
+the test bed.
 
 ## 15. E2E adapters and regression test support
 Adapters: JUnit XML, Playwright, pytest, Cypress, command (exit code + patterns). Run the

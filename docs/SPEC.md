@@ -1,6 +1,6 @@
 # voiceqa specification
 
-Test any web app by voice. Freefall clicks through the app; Claude checks that the API, the
+Test any web app by voice. You say what to do; Claude Code drives a visible test browser and checks that the API, the
 screen and the database agree, that the app's rules hold, that the UI and navigation work, and
 that calculations match known answers. Bugs become regression tests in the project's own e2e
 suite and tickets.
@@ -18,7 +18,9 @@ suite and tickets.
 
 - Mobile and desktop apps (later). MongoDB and other NoSQL (later).
 - Jira and Linear adapters (the command hook covers them for now).
-- Forking or bundling Freefall. Users install Freefall themselves.
+- Forking or bundling Freefall. It is optional; users install it themselves.
+- Calling any model API from voiceqa. Claude Code (the user's own session and plan) is the
+  only brain; voiceqa is tools.
 - Writing to any database. Writing to production through the app.
 
 ## Stack
@@ -49,7 +51,8 @@ src/voiceqa/
   doctor.py         environment checks with plain-language fixes
   chrome.py         launch Chrome for Testing with a dedicated profile and a debugging port; find it again
   capture.py        attach over CDP; record requests, responses, console, screenshots per step
-  freefall.py       the ONLY module that knows Freefall: MCP client to `freefall mcp`, version pin
+  driver.py         drives the test browser with Playwright for the agent: open, click, type, read
+  freefall.py       optional; the ONLY module that knows Freefall: `observe` and `act` only, no key needed
   store.py          run folders and the SQLite index
   db.py             read-only, guarded SQL access
   checks/
@@ -131,13 +134,23 @@ sinks = ["markdown", "github"]
 Consistency and API mode prove consistency, not correctness. Only known answers prove a
 calculation; the app's own output is never accepted as an expected value without sign-off.
 
+## Voice and who drives (decided 2026-12-19)
+
+Claude Code is the agent: it hears the user through macOS Dictation in its own prompt, plans
+each step, and calls voiceqa's MCP tools. No API key, no second model. Clicks go through
+Playwright in the test browser (exact elements, readable text, in a visible window). Freefall is
+an optional add-on used only through its key-free tools (`freefall_observe` screenshots,
+`freefall_act` commands Claude writes), for screens outside the browser. If the user later adds a
+model key to Freefall, "speak to Freefall directly" can be added behind `freefall.py` without
+changing anything else.
+
 ## Safety
 
 - Database: read-only transactions always. Local projects use the local database found in the
   project's setup. Deployed environments ask each run: local, deployed (read-only user,
   confirmed) or none.
 - Writes through the app follow `writes` per environment: production is observe only.
-- Freefall's safety gate stays on. Default watch mode: Background.
+- Freefall, when used, keeps its safety gate on and runs in Background mode.
 - Secrets are redacted before anything is stored or logged. Evidence folders are gitignored;
   keep the last 30 runs or 2 GB.
 - Dashboard and any HTTP server bind to 127.0.0.1 with a token.
@@ -146,11 +159,13 @@ calculation; the app's own output is never accepted as an expected value without
 
 1. **First run** (`/voiceqa` in a project): doctor -> read repo, e2e, schema, API -> ask up to 5
    questions -> write profile and catalog (rules as proposed) -> run e2e once as baseline.
-2. **Voice test** (`/voiceqa watch`): user speaks to Freefall, which drives `Google Chrome for Testing` -> `watch_task` returns the
-   finished task with its captured evidence -> Claude runs the checks -> report.
+2. **Voice test** (`/voiceqa watch`): the user speaks to Claude Code (macOS Dictation into the
+   prompt) -> Claude drives `Google Chrome for Testing` through voiceqa's driver tools, one step
+   at a time, while the user watches -> each step's evidence is captured -> Claude runs the
+   checks -> report.
 3. **Bug**: trace to file and line -> regression test in the project's e2e that fails before the
    fix -> bug sinks.
-4. **Typed check** (`/voiceqa check <flow>`): the same without Freefall, Playwright drives.
+4. **Typed check** (`/voiceqa check <flow>`): the same flow from a typed request or a saved flow.
 
 ## Definition of done (MVP)
 
