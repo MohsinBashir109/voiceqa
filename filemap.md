@@ -66,3 +66,6 @@ src/voiceqa/bugs/sinks.py — markdown sink (always; redacted, no overwrite, sym
 tests/test_bugs.py — sinks with fake subprocess: redaction, no overwrite, symlinks, dry-run argv, confirmation, placeholder injection
 src/voiceqa/checks/apimode.py — API mode: filter, pagination, sort, data shown, cross-screen totals over captured calls; walk_pages; load_api
 tests/test_apimode.py — API mode rules offline (pass and fail); live: shop with planted filter, pagination and mixed-category bugs
+src/voiceqa/checks/consistency.py — field maps (.voiceqa/catalog/fields/*.toml), tolerant format comparison (percent unit explicit per field), screen/API/database evaluator, read_screen
+tests/test_consistency.py — formats and tolerances, field map errors, evaluator with SQLite; live: shop clean, display, db-write
+examples/shop/.voiceqa/catalog/fields/ — shop field maps: product list, order detail, place order

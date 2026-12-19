@@ -1,0 +1,36 @@
+# The product list screen and the GET /api/products response it renders.
+name = "Product list"
+request = 'GET /api/products'
+url = '#/products(\?|$)'
+
+[[fields]]
+name = "Name"
+selector = "[data-testid=product-row] a"
+api = "data.items[*].name"
+format = "text"
+sql = "SELECT name FROM products WHERE id = :id"
+params = { id = "data.items[*].id" }
+
+[[fields]]
+name = "Category"
+selector = "[data-testid=product-category]"
+api = "data.items[*].category"
+format = "text"
+sql = "SELECT category FROM products WHERE id = :id"
+params = { id = "data.items[*].id" }
+
+[[fields]]
+name = "Price"
+selector = "[data-testid=product-price]"
+api = "data.items[*].price"
+format = "currency"
+sql = "SELECT price_cents / 100.0 FROM products WHERE id = :id"
+params = { id = "data.items[*].id" }
+
+[[fields]]
+name = "Stock"
+selector = "[data-testid=product-row] td:nth-child(4)"
+api = "data.items[*].stock"
+format = "number"
+sql = "SELECT stock FROM products WHERE id = :id"
+params = { id = "data.items[*].id" }

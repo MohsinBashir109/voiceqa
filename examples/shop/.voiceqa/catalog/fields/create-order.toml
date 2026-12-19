@@ -1,0 +1,18 @@
+# The POST /api/orders response, checked against what was stored. The cart screen shows the
+# request, not this response, so there is nothing on screen to compare.
+name = "Place order"
+request = 'POST /api/orders'
+
+[[fields]]
+name = "Quantity"
+api = "data.items[*].qty"
+format = "number"
+sql = "SELECT qty FROM order_items WHERE order_id = :order_id ORDER BY id"
+params = { order_id = "data.id" }
+
+[[fields]]
+name = "Total"
+api = "data.total"
+format = "currency"
+sql = "SELECT total_cents / 100.0 FROM orders WHERE id = :id"
+params = { id = "data.id" }
