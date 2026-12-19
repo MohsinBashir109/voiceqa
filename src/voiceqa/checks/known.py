@@ -9,18 +9,19 @@ warn but never fail, and becomes a known answer only through a deliberate `sign`
 from __future__ import annotations
 
 import datetime as dt
+import re
 import tomllib
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import tomli_w
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from voiceqa.checks import Finding, Status
 from voiceqa.checks.consistency import Format, PercentUnit, _check_path, agree, resolve
-from voiceqa.gate import SAFE_METHODS, Policy
+from voiceqa.gate import SAFE_METHODS, Policy, Target, risky_word
 from voiceqa.profile import _key_path
 from voiceqa.redact import redact_json, redact_text, redact_url
 
@@ -197,6 +198,13 @@ def _misplaced(case: Case, path: Path, in_signed_folder: bool) -> list[str]:
     return found
 
 
+def _risky(method: str, path: str) -> bool:
+    if method.upper() in SAFE_METHODS:
+        return False
+    words = re.sub(r"[/_.\-]+", " ", urlsplit(path).path)
+    return method.upper() == "DELETE" or risky_word(Target(path, words)) is not None
+
+
 async def run_case(
     case: Case,
     fetch: Fetch,
@@ -221,8 +229,8 @@ async def run_case(
     shown = f"{request.method} {redact_url(url)}"
     if policy.blocks(request.method, url):
         return [_finding("warn", f"{label}: {shown} {OBSERVE_ONLY}", proof)]
-    # Same rule as the gate: deleting needs the user's own yes unless the environment opts out.
-    if request.method == "DELETE" and policy.confirm and not confirmed:
+    # Same rule as the gate: delete, send and pay need the user's own yes unless the env opts out.
+    if _risky(request.method, request.path) and policy.confirm and not confirmed:
         return [_finding("warn", f"{label}: {shown} needs your confirmation; not sent", proof)]
     if policy.dry_run:
         plan = {"method": request.method, "url": redact_url(url), "body": redact_json(request.body)}

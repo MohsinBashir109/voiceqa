@@ -505,3 +505,21 @@ async def test_delete_needs_confirmation_unless_the_environment_opts_out() -> No
     await run_case(case, fetch, Policy(), confirmed=True)
     await run_case(case, fetch, Policy(confirm=False))
     assert [c[0] for c in fetch.calls] == ["DELETE", "DELETE"]
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "held"),
+    [
+        ("POST", "/api/payments/charge", True),
+        ("POST", "/api/send-invoice", True),
+        ("POST", "/api/checkout", True),
+        ("POST", "/api/orders", False),
+        ("GET", "/api/payments", False),
+    ],
+)
+async def test_send_and_pay_requests_need_confirmation(method: str, path: str, held: bool) -> None:
+    case = Case.model_validate(_case(request={"method": method, "path": path}))
+    fetch = FakeFetch()
+    (finding,) = await run_case(case, fetch, Policy())
+    assert ("needs your confirmation" in finding.message) is held
+    assert (fetch.calls == []) is held
