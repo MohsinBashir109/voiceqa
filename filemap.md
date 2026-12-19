@@ -55,3 +55,9 @@ tests/test_e2e_*.py — JUnit and line adapters, runner selection, timeouts, red
 tests/fixtures/e2e/ — JUnit and runner output samples
 src/voiceqa/gate.py — action gate: risky names and dialog text (from Freefall, MIT), verdicts, Policy (writes/confirm/dry_run, narrow only), observe blocks every non-GET request
 tests/test_gate.py — gate rules: word forms, back-out exempt, dialog text, observe on every host, confirm=false, no widening
+examples/shop/app.py — example shop server (stdlib), planted bugs via VOICEQA_SHOP_BUG
+examples/shop/seed.py — deterministic seed and pricing rule
+examples/shop/static/ — shop UI (index.html, app.js)
+examples/shop/e2e/ — shop Playwright e2e (own pytest.ini)
+examples/shop/known-answers/order-discount.toml — signed-off discount case
+examples/shop/README.md — how to run the shop, its e2e and its bugs
