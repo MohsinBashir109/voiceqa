@@ -48,40 +48,6 @@ _IS_PASSWORD = "el => el.tagName === 'INPUT' && el.type === 'password'"
 LOCK_FILE = "voiceqa-acting.lock"
 _ENTER = frozenset({"Enter", "NumpadEnter"})
 COMPANION_TARGET = "that is voiceqa's companion: only the user answers it, the driver never does"
-# An overlay, not a style on the element: the page's own styles and layout stay untouched.
-# It stays until _UNHIGHLIGHT, after the action; pointer-events: none keeps input off it.
-_HIGHLIGHT = """(el) => {
-  document.querySelectorAll('[data-voiceqa-highlight]').forEach(n => n.remove());
-  const r = el.getBoundingClientRect();
-  const box = document.createElement('div');
-  box.setAttribute('data-voiceqa-highlight', '');
-  Object.assign(box.style, {
-    position: 'fixed', left: `${r.left - 3}px`, top: `${r.top - 3}px`,
-    width: `${r.width + 6}px`, height: `${r.height + 6}px`,
-    outline: '3px solid #e11d48', borderRadius: '4px',
-    pointerEvents: 'none', zIndex: '2147483647',
-  });
-  // A pointer with its tip on the centre, where a click lands.
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', '0 0 16 22');
-  svg.setAttribute('width', '18');
-  svg.setAttribute('height', '24');
-  Object.assign(svg.style, {
-    position: 'absolute', left: `${r.width / 2 + 3}px`, top: `${r.height / 2 + 3}px`,
-    overflow: 'visible',
-  });
-  const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  arrow.setAttribute('d', 'M0 0v17l4.5-4.2 3 6.7 3-1.4-3-6.5H14z');
-  arrow.setAttribute('fill', '#111');
-  arrow.setAttribute('stroke', '#fff');
-  arrow.setAttribute('stroke-width', '1.5');
-  svg.append(arrow);
-  box.append(svg);
-  document.documentElement.appendChild(box);
-}"""
-_UNHIGHLIGHT = (
-    "() => document.querySelectorAll('[data-voiceqa-highlight]').forEach(n => n.remove())"
-)
 # What the gate needs about an element: its name, the form it would submit and its dialog's text.
 _CONTEXT = """(el) => {
   const typed = n => ['INPUT', 'TEXTAREA', 'SELECT'].includes(n.tagName)
@@ -110,10 +76,9 @@ _FOCUSED = f"""() => {{
   const el = document.activeElement;
   return el && el !== document.body ? ({_CONTEXT})(el) : null;
 }}"""
-# Counts what an action changes in the document, leaving out the highlight box and the companion.
+# Counts what an action changes in the document, leaving out the companion (and its cursor).
 _WATCH = """() => {
-  const ours = n => n.nodeType === 1
-    && (n.hasAttribute('data-voiceqa-highlight') || n.localName === 'voiceqa-companion');
+  const ours = n => n.nodeType === 1 && n.localName === 'voiceqa-companion';
   const w = {changes: 0, count: () => { w.changes++; }};
   w.seen = records => {
     for (const r of records) {
@@ -258,7 +223,7 @@ class Driver:
         policy: Policy | None = None,
         headless: bool = False,
         shots_dir: Path | None = None,
-        highlight_seconds: float = 0.4,
+        pointer_seconds: float = 0.4,
         quiet_seconds: float = 0.3,
         companion: bool = True,
         confirm_seconds: float = 15.0,
@@ -267,7 +232,7 @@ class Driver:
         self.policy = policy or Policy()
         self.headless = headless
         self.shots_dir = shots_dir
-        self.highlight_seconds = highlight_seconds
+        self.pointer_seconds = pointer_seconds
         self.quiet_seconds = quiet_seconds
         self.recorder = Recorder()
         self.companion = Companion(confirm_seconds) if companion else None
@@ -636,35 +601,31 @@ class Driver:
         if context and context.get("companion"):
             raise DriverError(COMPANION_TARGET)
         if target is not None:
-            await self._highlight(target)
-        try:
-            policy = self._active
-            if policy.dry_run:
-                self._verdict = gate.check(policy, subject)
-                if self._verdict.decision == "deny":
-                    raise DriverError(self._verdict.reason)
-                if self._verdict.decision == "allow":
-                    return {"would_do": redact_text(doing)}
-                return {"would_ask": redact_text(self._verdict.reason)}
+            await self._point(target)
+        policy = self._active
+        if policy.dry_run:
             self._verdict = gate.check(policy, subject)
-            if self._verdict.decision == "needs_confirmation":
-                await self._confirm(subject, target, ask)
-            elif self._verdict.decision != "allow":
+            if self._verdict.decision == "deny":
                 raise DriverError(self._verdict.reason)
-            # The user may have taken over or stopped while the target was being shown.
-            halted = self.companion.refusal() if self.companion else None
-            if halted:
-                raise DriverError(halted)
-            self._effects = await self._watch_effects()
-            if self.companion is None:
-                await action()
-                return {}
-            async with self.companion.acting(await self._page()):
-                await action()
+            if self._verdict.decision == "allow":
+                return {"would_do": redact_text(doing)}
+            return {"would_ask": redact_text(self._verdict.reason)}
+        self._verdict = gate.check(policy, subject)
+        if self._verdict.decision == "needs_confirmation":
+            await self._confirm(subject, target, ask)
+        elif self._verdict.decision != "allow":
+            raise DriverError(self._verdict.reason)
+        # The user may have taken over or stopped while the target was being shown.
+        halted = self.companion.refusal() if self.companion else None
+        if halted:
+            raise DriverError(halted)
+        self._effects = await self._watch_effects()
+        if self.companion is None:
+            await action()
             return {}
-        finally:
-            if target is not None:
-                await self._unhighlight(target)
+        async with self.companion.acting(await self._page()):
+            await action()
+        return {}
 
     async def _confirm(self, subject: gate.Target, target: Locator | None, ask: str) -> None:
         """The user answers in the companion; anything but Allow once is a refusal."""
@@ -672,9 +633,6 @@ class Driver:
             self._verdict = gate.decide(self._active, subject)
             raise DriverError(self._verdict.reason)
         reason = cast(gate.Verdict, self._verdict).reason
-        if target is not None:
-            with contextlib.suppress(PlaywrightError):
-                await target.evaluate(_HIGHLIGHT, timeout=2000)
         answer = await self.companion.confirm(ask)
         self._answer = answer
         if answer != "allow":
@@ -827,20 +785,21 @@ class Driver:
         # Playwright types role as a Literal of ARIA roles; an unknown one fails when used.
         return page.get_by_role(cast(Any, role), name=name, exact=True)
 
-    async def _highlight(self, target: Locator) -> None:
-        if self.highlight_seconds <= 0:
+    async def _point(self, target: Locator) -> None:
+        """Glide the companion's cursor to the target's centre, and wait while it moves."""
+        if self.companion is None:
             return
         try:
             await target.scroll_into_view_if_needed(timeout=2000)
-            await target.evaluate(_HIGHLIGHT, timeout=2000)
+            box = await target.bounding_box(timeout=2000)
         except PlaywrightError:
             return  # the action itself reports why the element cannot be used
-        await asyncio.sleep(self.highlight_seconds)
-
-    async def _unhighlight(self, target: Locator) -> None:
-        # Bounded: after a click that navigates, the old document is gone and so is the overlay.
-        with contextlib.suppress(PlaywrightError, TimeoutError):
-            await asyncio.wait_for(target.page.evaluate(_UNHIGHLIGHT), 2.0)
+        if box is None:
+            return
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        await asyncio.sleep(
+            await self.companion.point(await self._page(), x, y, self.pointer_seconds)
+        )
 
     async def _mask_passwords(self, page: Page, text: str) -> str:
         hidden: set[str] = set()

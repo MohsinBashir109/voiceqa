@@ -209,7 +209,7 @@ async def test_claude_drives_a_local_page(driver: Driver, shop: str) -> None:
 
 async def test_observe_blocks_writes_before_they_reach_the_server(browser: Path, shop: str) -> None:
     policy = Policy(writes="observe", origins=frozenset({origin(shop)}))
-    drv = Driver(browser, policy=policy, headless=True, highlight_seconds=0)
+    drv = Driver(browser, policy=policy, headless=True, pointer_seconds=0)
     try:
         assert (await drv.open(shop))["ok"]
         snap = (await drv.snapshot())["untrusted_page_text"]

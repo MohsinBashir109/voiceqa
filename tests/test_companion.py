@@ -137,7 +137,14 @@ async def test_a_page_that_loaded_first_gets_the_panel_on_show() -> None:
     assert methods[:3] == ["Page.getFrameTree", "Page.createIsolatedWorld", "Runtime.evaluate"]
     assert session.sent[5][1] == {"frameId": "F1", "worldName": WORLD}
     view = session.views()[-1]
-    assert view == {"state": "driving", "plan": [], "step": 0, "window": False, "ask": None}
+    assert view == {
+        "state": "driving",
+        "plan": [],
+        "step": 0,
+        "window": False,
+        "cursor": None,
+        "ask": None,
+    }
 
     sent = len(session.sent)
     assert await comp.show(page)  # already there: only drawn again
@@ -269,6 +276,7 @@ async def test_only_the_right_answer_to_the_right_question_allows() -> None:
         "plan": [],
         "step": 0,
         "window": False,
+        "cursor": None,
         "ask": None,
     }
 

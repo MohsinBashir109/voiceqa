@@ -141,3 +141,16 @@ button:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+
+/* The driver's cursor: a macOS-style arrow whose tip sits on the point it is moved to. */
+.cursor {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 17px;
+  height: 25px;
+  margin: -1.5px 0 0 -1.5px;
+  pointer-events: none;
+  will-change: transform;
+  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.35));
+}

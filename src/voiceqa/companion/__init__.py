@@ -79,6 +79,8 @@ class Companion:
         self.plan: list[str] = []
         self.step = 0
         self.window = False
+        # Where the driver's cursor last went, in viewport pixels: a new document starts it there.
+        self.cursor: tuple[float, float] | None = None
         self._ask: _Ask | None = None
         self._tabs: dict[Page, _Tab] = {}
         self._context: BrowserContext | None = None
@@ -181,6 +183,14 @@ class Companion:
                 self.state = "driving"
             await self._broadcast()
 
+    async def point(self, page: Page, x: float, y: float, seconds: float) -> float:
+        """Glide the cursor in `page` to (x, y); the seconds that takes (0: jumped or not shown)."""
+        took = await self._call(
+            self._tabs.get(page), "point", {"x": x, "y": y, "ms": round(seconds * 1000)}
+        )
+        self.cursor = (x, y)
+        return took / 1000 if isinstance(took, int | float) else 0.0
+
     @contextlib.asynccontextmanager
     async def acting(self, page: Page) -> AsyncIterator[None]:
         """The driver's own input: not a takeover, and never an answer to the prompt."""
@@ -281,6 +291,7 @@ class Companion:
             "plan": self.plan,
             "step": self.step,
             "window": self.window,
+            "cursor": self.cursor,
             "ask": None
             if ask is None
             else {"id": ask.id, "words": ask.words, "seconds": ask.seconds},

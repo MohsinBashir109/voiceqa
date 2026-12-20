@@ -150,13 +150,14 @@ tools, not through voiceqa.
 While Claude drives, the test browser shows a companion with the current step and the plan.
 The user can take over by clicking or typing in the test browser (the run pauses and Claude
 re-reads the page), stop it with Stop or Esc twice there, or interrupt Claude with Esc in
-Claude Code. Before each click, type, select or press, a red outline and a pointer mark the
-target (for a key press, the focused element) and stay until the action is done; they take no
-input and move no focus. Design source: `docs/freefall-study.md`.
+Claude Code. The companion draws one macOS-style cursor that stays on the page: before each
+click, type, select or press it glides (0.4 s, eased; a jump under prefers-reduced-motion) to
+the target's centre (for a key press, the focused element), then the action runs. After a page
+load it starts from its last place. It takes no input and moves no focus. Design source: `docs/freefall-study.md`.
 
 Companion design (approved 2026-12-20): a 250px panel in the page's bottom-right corner, three
 states. Driving: "Claude is driving", step N of M, the plan as a checklist (done ticked, current
-marked), "Click anywhere to take over", Stop. Waiting for you: a 3px red outline on the target,
+marked), "Click anywhere to take over", Stop. Waiting for you: the cursor resting on the target,
 the action in words ("Click "Delete" on order #1042?"), Allow once (danger fill) and Don't, a
 countdown, "No answer means no". Paused, you took over: "Claude will re-read the page and say
 what changed. Continue from Claude Code.", End run. Popover surface, 0.5px border, 12px radius,

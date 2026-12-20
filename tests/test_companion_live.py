@@ -9,6 +9,7 @@ import asyncio
 import os
 import signal
 import threading
+import time
 from collections.abc import AsyncIterator, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -32,6 +33,12 @@ ORDERS = b"""<!doctype html><title>orders</title>
 APP = b"""del.onclick = () => fetch('/api/orders/1042', {method: 'DELETE'})
   .then(() => { out.textContent = 'deleted'; });"""
 NEXT = b"<!doctype html><title>next</title><h1>Next</h1>"
+TWO = b"""<!doctype html><title>two</title>
+<button id="one" style="margin: 40px">One</button>
+<button id="two" style="margin: 200px 0 0 300px">Two</button>
+<script src="/two.js"></script>"""
+TWO_JS = b"""window.clicks = [];
+for (const b of document.querySelectorAll('button')) b.onclick = () => clicks.push(b.id);"""
 # A popover that closes on any press or focus outside it, as Radix and Headless UI menus do.
 MENU = b"""<!doctype html><title>menu</title>
 <button id="clinic">Clinic</button><p id="out">ready</p>
@@ -64,8 +71,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         path = urlsplit(self.path).path
         pages = {"/": ORDERS, "/next.html": NEXT, "/strict.html": STRICT, "/menu.html": MENU}
-        if path in ("/app.js", "/menu.js"):
-            self._send(APP if path == "/app.js" else MENU_JS, "text/javascript")
+        pages |= {"/two.html": TWO}
+        scripts = {"/app.js": APP, "/menu.js": MENU_JS, "/two.js": TWO_JS}
+        if path in scripts:
+            self._send(scripts[path], "text/javascript")
         else:
             self._send(pages.get(path, b"{}"), "text/html", csp=path == "/strict.html")
 
@@ -100,7 +109,7 @@ async def drv(tmp_path: Path) -> AsyncIterator[Driver]:
     profile = tmp_path / "profile"  # never ~/.voiceqa
     endpoint = await asyncio.to_thread(chrome.launch, profile, headless=True)
     assert endpoint.pid is not None
-    d = Driver(profile, headless=True, shots_dir=tmp_path, highlight_seconds=0, confirm_seconds=5)
+    d = Driver(profile, headless=True, shots_dir=tmp_path, pointer_seconds=0, confirm_seconds=5)
     yield d
     await d.close()
     os.killpg(endpoint.pid, signal.SIGTERM)
@@ -160,8 +169,7 @@ async def press_in_companion(d: Driver, page: Page, cdp: CDPSession, label: str)
 
 async def test_allow_once_from_the_user_proceeds(drv: Driver, site: str) -> None:
     clicking, page, cdp = await asking(drv, site)
-    outlined = await page.evaluate("document.querySelectorAll('[data-voiceqa-highlight]').length")
-    assert outlined == 1  # the red outline on the target while it waits
+    await cursor_on(drv, page, "del")  # the cursor rests on the target while it waits
     await press_in_companion(drv, page, cdp, "Allow once")
     result = await clicking
     assert (result["ok"], result["verdict"], result["answer"]) == (
@@ -170,13 +178,12 @@ async def test_allow_once_from_the_user_proceeds(drv: Driver, site: str) -> None
         "allow",
     )
     assert Handler.deletes == ["/api/orders/1042"]
-    assert await page.evaluate("document.querySelectorAll('[data-voiceqa-highlight]').length") == 0
     assert drv.companion is not None
     assert drv.companion.state == "driving"  # a click on the companion is not a takeover
 
 
 async def test_allow_once_keeps_an_open_popover_open(drv: Driver, site: str) -> None:
-    drv.highlight_seconds = 0.2  # the pointer must not close it either
+    drv.pointer_seconds = 0.2  # the cursor gliding over it must not close it either
     assert (await drv.open(f"{site}/menu.html"))["ok"]
     page, cdp = await page_of(drv)
     assert (await drv.click(role="button", name="Clinic"))["ok"]
@@ -191,44 +198,76 @@ async def test_allow_once_keeps_an_open_popover_open(drv: Driver, site: str) -> 
     assert companion.state == "driving"
 
 
-POINTER_ON = """(id) => {
-  const pointer = document.querySelector('[data-voiceqa-highlight] svg');
-  if (!pointer) return false;
-  const at = pointer.getBoundingClientRect();
-  const el = document.getElementById(id).getBoundingClientRect();
-  return el.left <= at.left && at.left <= el.right && el.top <= at.top && at.top <= el.bottom;
+CENTER = """(id) => {
+  const r = document.getElementById(id).getBoundingClientRect();
+  return {x: r.left + r.width / 2, y: r.top + r.height / 2};
 }"""
 
 
-async def pointer_shown(page: Page, element_id: str) -> None:
+async def cursor(d: Driver, page: Page) -> dict[str, float] | None:
+    assert d.companion is not None
+    at: dict[str, float] | None = await d.companion.evaluate(page, "__voiceqa.cursor()")
+    return at
+
+
+async def cursor_on(d: Driver, page: Page, element_id: str) -> dict[str, float]:
+    """Where the cursor's tip is drawn, once it has reached the element's centre."""
+    centre = await page.evaluate(CENTER, element_id)
     for _ in range(100):
-        if await page.evaluate(POINTER_ON, element_id):
-            return
+        at = await cursor(d, page)
+        if at and abs(at["x"] - centre["x"]) < 1 and abs(at["y"] - centre["y"]) < 1:
+            return at
         await asyncio.sleep(0.02)
-    raise AssertionError(f"no pointer on #{element_id}")
+    raise AssertionError(f"the cursor is at {await cursor(d, page)}, not on #{element_id}")
 
 
-async def test_a_pointer_shows_where_the_driver_acts_and_is_gone_after(
-    drv: Driver, site: str
-) -> None:
-    drv.highlight_seconds = 0.5
-    assert (await drv.open(site))["ok"]
+async def test_the_cursor_glides_to_each_target_and_stays(drv: Driver, site: str) -> None:
+    drv.pointer_seconds = 0.4
+    assert (await drv.open(f"{site}/two.html"))["ok"]
+    page, cdp = await page_of(drv)
+    assert await cursor(drv, page) is None  # nothing drawn before the first action
+
+    one = await drv.click(role="button", name="One")
+    assert one["ok"]
+    assert "paused" not in one  # the cursor is not the user taking over
+    await cursor_on(drv, page, "one")  # still there after the action
+
+    clicking = asyncio.ensure_future(drv.click(role="button", name="Two"))
+    await asyncio.sleep(0.15)
+    halfway = await cursor(drv, page)
+    two = await page.evaluate(CENTER, "two")
+    assert halfway is not None
+    assert halfway["x"] != two["x"]  # gliding, not jumping
+    assert (await clicking)["ok"]
+    await cursor_on(drv, page, "two")
+    assert await page.evaluate("clicks") == ["one", "two"]
+    assert await page.evaluate("document.querySelectorAll('[data-voiceqa-highlight]').length") == 0
+
+    # It takes no input: a person's click at its tip lands on the button beneath.
+    at = await cursor_on(drv, page, "two")
+    await user_click(cdp, at["x"], at["y"])
+    await until(lambda: drv.companion is not None and drv.companion.state == "paused")
+    assert await page.evaluate("clicks") == ["one", "two", "two"]
+
+
+async def test_after_a_page_load_the_cursor_starts_where_it_was(drv: Driver, site: str) -> None:
+    assert (await drv.open(f"{site}/two.html"))["ok"]
+    assert (await drv.click(role="button", name="One"))["ok"]
     page, _ = await page_of(drv)
-    outlines = "document.querySelectorAll('[data-voiceqa-highlight]').length"
+    before = await cursor_on(drv, page, "one")
+    assert (await drv.open(f"{site}/two.html"))["ok"]
+    assert await cursor(drv, page) == before
 
-    clicking = asyncio.ensure_future(drv.click(role="button", name="Nothing"))
-    await pointer_shown(page, "dead")
-    clicked = await clicking
-    assert clicked["ok"]
-    assert "paused" not in clicked  # drawing it is not the user taking over
-    assert await page.evaluate(outlines) == 0
 
-    pressing = asyncio.ensure_future(drv.press("Shift"))  # the clicked button has focus
-    await pointer_shown(page, "dead")
-    pressed = await pressing
-    assert pressed["ok"]
-    assert "paused" not in pressed
-    assert await page.evaluate(outlines) == 0
+async def test_reduced_motion_jumps_instead_of_gliding(drv: Driver, site: str) -> None:
+    drv.pointer_seconds = 3
+    assert (await drv.open(f"{site}/two.html"))["ok"]
+    page, _ = await page_of(drv)
+    await page.emulate_media(reduced_motion="reduce")
+    started = time.monotonic()
+    assert (await drv.click(role="button", name="Two"))["ok"]
+    assert time.monotonic() - started < 2
+    await cursor_on(drv, page, "two")
 
 
 async def test_dont_and_no_answer_refuse(drv: Driver, site: str) -> None:

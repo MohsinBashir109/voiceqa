@@ -7,9 +7,11 @@
   if (typeof send !== "function") return;
   const SVG = "http://www.w3.org/2000/svg";
   const ICONS = { done: "M3 8.5l3 3 7-7", current: "M2 8h11M9 4l4 4-4 4" };
-  let view = { state: "driving", plan: [], step: 0, window: false, ask: null };
+  let view = { state: "driving", plan: [], step: 0, window: false, ask: null, cursor: null };
   let host = null;
   let panel = null;
+  let pointer = null;
+  let at = null;
   let ticker = null;
   let drawn = "";
   let lastEscape = 0;
@@ -119,11 +121,31 @@
     panel.append(row);
   };
 
+  const place = ([x, y], ms) => {
+    pointer.style.transition = ms ? `transform ${ms}ms cubic-bezier(0.3, 0, 0.2, 1)` : "none";
+    pointer.style.transform = `translate(${x}px, ${y}px)`;
+    pointer.hidden = false;
+    at = [x, y];
+  };
+
+  // Glide from where it was (after a page load: its last place, else the middle); ms it takes.
+  const point = ({ x, y, ms }) => {
+    if (!pointer) return 0;
+    if (!at) {
+      place(view.cursor || [innerWidth / 2, innerHeight / 2], 0);
+      pointer.getBoundingClientRect(); // commit the start, so the glide runs from it
+    }
+    const glide = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : ms;
+    place([x, y], glide);
+    return glide;
+  };
+
   const render = (next) => {
     view = next;
     if (!panel) return false;
+    if (!at && view.cursor) place(view.cursor, 0);
     // Redraw only what changed: a redraw would drop the user's focus and restart the countdown.
-    const shape = JSON.stringify({ ...view, window: false });
+    const shape = JSON.stringify({ ...view, window: false, cursor: null });
     if (shape !== drawn) {
       drawn = shape;
       clearInterval(ticker);
@@ -153,7 +175,21 @@
     }
     panel = el("div", "panel");
     panel.addEventListener("click", (event) => event.stopPropagation());
-    root.append(panel);
+    pointer = el("div", "cursor");
+    pointer.hidden = true;
+    const svg = document.createElementNS(SVG, "svg");
+    svg.setAttribute("viewBox", "-1.5 -1.5 17 25");
+    svg.setAttribute("width", "17");
+    svg.setAttribute("height", "25");
+    const arrow = document.createElementNS(SVG, "path");
+    arrow.setAttribute("d", "M0 0V17.2L4 13.4L6.7 19.7L9.5 18.6L6.9 12.4H12.4Z");
+    arrow.setAttribute("fill", "#000");
+    arrow.setAttribute("stroke", "#fff");
+    arrow.setAttribute("stroke-width", "1.4");
+    arrow.setAttribute("stroke-linejoin", "round");
+    svg.append(arrow);
+    pointer.append(svg);
+    root.append(panel, pointer);
     document.documentElement.append(host);
     render(view);
     const styled = getComputedStyle(host).position === "fixed";
@@ -193,6 +229,12 @@
 
   globalThis.__voiceqa = {
     render: (next) => render(next),
+    point,
+    cursor: () => {
+      if (!pointer || pointer.hidden || !host.isConnected) return null;
+      const r = pointer.getBoundingClientRect();
+      return { x: r.left + 1.5, y: r.top + 1.5 };
+    },
     hide: (on) => {
       if (!host) return false;
       if (on) host.remove();

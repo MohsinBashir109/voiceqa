@@ -46,7 +46,7 @@ class FakeLocator:
         return 1 if self.target in self.page.elements or "=" in self.target else 0
 
     async def scroll_into_view_if_needed(self, timeout: float) -> None:
-        if self.page.highlight_fails:
+        if self.page.point_fails:
             raise PlaywrightError("element is not visible")
 
     async def evaluate(self, expression: str, arg: Any = None, timeout: float = 0) -> Any:
@@ -56,8 +56,11 @@ class FakeLocator:
             if self.target == "e2" and self.page.unreadable:
                 raise PlaywrightError("detached")
             return self.target in self.page.passwords
-        self.page.actions.append(("highlight", self.target))
         return None
+
+    async def bounding_box(self, timeout: float) -> dict[str, float]:
+        self.page.actions.append(("point", self.target))
+        return {"x": 10, "y": 20, "width": 30, "height": 40}
 
     async def click(self, timeout: float) -> None:
         self.page.actions.append(("click", self.target))
@@ -100,7 +103,7 @@ class FakePage:
     elements: set[str] = field(default_factory=lambda: {f"e{i}" for i in range(1, 8)})
     passwords: set[str] = field(default_factory=lambda: {"e3"})
     unreadable: bool = False
-    highlight_fails: bool = False
+    point_fails: bool = False
     count_fails: bool = False
     closed: bool = False
     actions: list[tuple[Any, ...]] = field(default_factory=list)
@@ -201,7 +204,7 @@ def private_profile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def attached(page: FakePage | None = None, **options: Any) -> tuple[Driver, FakePage]:
     page = page or FakePage()
     options.setdefault("companion", False)
-    drv = Driver(highlight_seconds=0.001, quiet_seconds=0.01, **options)
+    drv = Driver(pointer_seconds=0.001, quiet_seconds=0.01, **options)
     drv.recorder._context = cast(BrowserContext, FakeContext([page]))
     return drv, page
 
@@ -284,7 +287,7 @@ async def test_a_click_reports_what_its_step_caused() -> None:
         "verdict": "allow",
         "no_effect": False,
     }
-    assert page.actions == [("highlight", "e5"), ("click", "e5")]
+    assert page.actions == [("click", "e5")]  # no companion, so no cursor to move
     steps = {c["url"]: c["step"] for c in drv.summary()["calls"]}
     assert steps["http://127.0.0.1:8000/api/before"] is None
     assert steps["http://127.0.0.1:8000/api/items"] == "click e5"
@@ -409,9 +412,10 @@ async def test_screenshots_go_to_a_temporary_folder_by_default(
     assert Path(shot["path"]) == tmp_path / "step-1.png"
 
 
-async def test_a_highlight_that_fails_does_not_block_the_action() -> None:
+async def test_a_cursor_that_cannot_reach_the_target_does_not_block_the_action() -> None:
     drv, page = attached()
-    page.highlight_fails = True
+    drv.companion = FakeCompanion()
+    page.point_fails = True
     await drv.snapshot()
     assert (await drv.click("e5"))["ok"]
     assert page.actions == [("click", "e5")]
@@ -459,7 +463,7 @@ async def test_steps_never_overlap() -> None:
 
 
 async def test_the_browser_is_started_and_restarted(monkeypatch: pytest.MonkeyPatch) -> None:
-    drv = Driver(highlight_seconds=0, quiet_seconds=0.01)
+    drv = Driver(pointer_seconds=0, quiet_seconds=0.01)
     contexts = [FakeContext([]), FakeContext([FakePage()])]
     started: list[Path] = []
     closed: list[bool] = []
@@ -531,7 +535,7 @@ async def test_a_destructive_click_is_refused_without_the_companion() -> None:
     assert (result["ok"], result["verdict"]) == (False, "deny")
     assert result["error"] == f'button "Delete" reads as "Delete": {NO_COMPANION}'
     assert "no_effect" not in result
-    assert page.actions == [("highlight", "e3")]  # shown to the user, never clicked
+    assert page.actions == []  # never clicked
 
     ok = await drv.click("e5")  # a plain name inside a risky dialog
     assert "(the dialog it is in)" in ok["error"]
@@ -567,8 +571,8 @@ async def test_a_nameless_target_is_judged_by_its_text() -> None:
     assert (await drv.click("e1"))["verdict"] == "deny"
 
 
-async def test_dry_run_highlights_and_acts_on_nothing() -> None:
-    drv, page = gated()
+async def test_dry_run_points_and_acts_on_nothing() -> None:
+    drv, page, _ = with_companion()
     await drv.snapshot()
     would = await drv.click("e4", dry_run=True)
     assert would["ok"]
@@ -583,7 +587,7 @@ async def test_dry_run_highlights_and_acts_on_nothing() -> None:
     typed = await drv.type("e7", "hi", dry_run=True)
     assert typed["would_do"] == 'type into textbox "Message"'
     assert "no_effect" not in typed
-    assert [a[0] for a in page.actions] == ["highlight"] * 3
+    assert [a[0] for a in page.actions] == ["point"] * 3
     await drv.close()
 
     drv, page = gated(policy=Policy(writes="observe", dry_run=True))
@@ -800,6 +804,11 @@ class FakeCompanion(Companion):
         self.shown, self.answer = shown, answer
         self.asked: list[str] = []
         self.hidden_for: list[str] = []
+        self.pointed: list[tuple[float, float]] = []
+
+    async def point(self, page: Page, x: float, y: float, seconds: float) -> float:
+        self.pointed.append((x, y))
+        return 0.0
 
     async def attach(self, context: BrowserContext) -> None:
         pass
@@ -844,7 +853,8 @@ async def test_allow_once_in_the_companion_lets_a_destructive_click_through() ->
         "allow",
     )
     assert fake.asked == ['Click "Delete" on Order #1042?']
-    assert page.actions == [("highlight", "e3"), ("highlight", "e3"), ("click", "e3")]
+    assert page.actions == [("point", "e3"), ("click", "e3")]
+    assert fake.pointed == [(25.0, 40.0)]  # the cursor went to the target's centre first
     assert windows == [True]  # the click ran inside an action window
     assert fake.window is False
     assert "companion" not in result
@@ -944,7 +954,7 @@ async def test_a_takeover_while_the_target_is_shown_stops_the_action() -> None:
     async def grabbed(target: Any) -> None:
         user(fake, "takeover", how="key")
 
-    drv._highlight = grabbed  # type: ignore[method-assign]
+    drv._point = grabbed  # type: ignore[method-assign]
     result = await drv.click("e4")
     assert (result["ok"], result["paused"]) == (False, True)
     assert result["error"].startswith("paused: you typed in the test browser.")

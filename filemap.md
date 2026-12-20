@@ -43,7 +43,7 @@ src/voiceqa/init.py — voiceqa init: detect stack, e2e, dev URL, each with its 
 src/voiceqa/templates/project-skill.md — template for the project's .claude/skills/voiceqa/SKILL.md
 tests/test_profile.py — profile round trip, strictness, key-path errors, password refusal
 tests/test_init.py — init on fixture projects: sources in render, database vars asked not written; tree snapshot proves no other file changes
-src/voiceqa/driver.py — Driver: Claude's browser actions as recorded steps; snapshot refs, highlight, redacted results
+src/voiceqa/driver.py — Driver: Claude's browser actions as recorded steps; snapshot refs, cursor moves, redacted results
 tests/test_driver.py — driver result shaping, refs, URL refusal, waits with fakes (no browser)
 tests/test_driver_live.py — live: driver drives a local form end to end, calls attributed to steps
 docs/spike-chrome.md — task 3 findings: why Chrome for Testing, capture details, limits
@@ -78,9 +78,9 @@ examples/shop/.voiceqa/catalog/fields/ — shop field maps: product list, order 
 src/voiceqa/checks/ui.py — UI check: route crawl and React Router paths, dead links/controls, Back, refresh, loops, spinners, errors, layout widths, axe
 src/voiceqa/vendor/ — axe-core 4.14.1 (MPL-2.0) with licenses and source note; only injected into the page under test
 tests/test_ui.py — UI check: pure parts offline; live against the shop (dead link, dead button, stuck spinner) and a nav test page
-src/voiceqa/companion/__init__.py — Companion: CDP isolated-world install per tab, run state, plan, confirm (token + one-time id), action windows, hidden()
-src/voiceqa/companion/companion.js — in-page panel: closed shadow root, takeover listeners, buttons that accept only trusted clicks
-src/voiceqa/companion/companion.css — panel styles (constructed stylesheet, light/dark)
+src/voiceqa/companion/__init__.py — Companion: CDP isolated-world install per tab, run state, plan, confirm (token + one-time id), action windows, cursor, hidden()
+src/voiceqa/companion/companion.js — in-page panel: closed shadow root, takeover listeners, buttons that accept only trusted clicks, the gliding cursor
+src/voiceqa/companion/companion.css — panel and cursor styles (constructed stylesheet, light/dark)
 tests/test_companion.py — controller with a fake CDP session
 tests/test_companion_live.py — live: Allow once / Don't / timeout, driver cannot answer, takeover, Esc twice, kept out of snapshots and screenshots, strict CSP
 src/voiceqa/checks/rules.py — rules catalog (.voiceqa/catalog/rules/*.toml): strict models, generic rules, evaluator over captured calls; proposed rules never fail

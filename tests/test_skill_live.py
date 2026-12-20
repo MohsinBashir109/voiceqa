@@ -206,7 +206,7 @@ async def test_the_skill_on_the_example_shop(
     monkeypatch.chdir(project)
     db_path = tmp_path / "shop.db"
     with _shop(db_path) as url:
-        drv = Driver(browser, headless=True, shots_dir=tmp_path / "shots", highlight_seconds=0)
+        drv = Driver(browser, headless=True, shots_dir=tmp_path / "shots", pointer_seconds=0)
         server = build(lambda: drv)
 
         async def call(tool: str, **args: Any) -> dict[str, Any]:

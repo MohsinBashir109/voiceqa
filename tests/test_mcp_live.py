@@ -110,7 +110,7 @@ async def test_a_spoken_flow_on_the_shop(
     db_path = tmp_path / "shop.db"
     with _shop(db_path, bug) as url:
         project = _project(tmp_path / "project", url, db_path)
-        drv = Driver(browser, headless=True, shots_dir=tmp_path / "shots", highlight_seconds=0)
+        drv = Driver(browser, headless=True, shots_dir=tmp_path / "shots", pointer_seconds=0)
         server = build(lambda: drv)
 
         async def call(tool: str, **args: Any) -> dict[str, Any]:
