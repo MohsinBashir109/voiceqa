@@ -37,6 +37,8 @@ tests/test_doctor.py — doctor checks with fakes; CLI exit codes and --json; ol
 src/voiceqa/profile.py — .voiceqa/profile.toml models (strict), load with key-path errors, dump; refuses URLs with passwords; [credentials] names and project file
 src/voiceqa/credentials.py — e2e credentials: environment, then Keychain (voiceqa:<project>), then the project file (this or the main checkout, read in place, .py never run); values in memory only; keychain_get/keychain_set (value on stdin)
 src/voiceqa/credentials_page.py — one-time page on 127.0.0.1 (token path, Host/Origin checks, one submit, timeout) in the default browser for missing credentials; optional Keychain save
+src/voiceqa/control_page.py — the run page on 127.0.0.1 (token path, Host/Origin checks): goal, plan, Start voice QA (driving waits for it), Turn off voice QA
+tests/test_control_page.py — page content and escaping, Start once, Turn off once, token/Host/Origin refusals, close
 tests/test_credentials_page.py — token 404s, Host/Origin refusals, no value in any page or log, one submit then gone, timeout, Keychain by name; live: real Chrome submits
 tests/test_credentials.py — lookup order, file kinds, .py never imported, main-checkout lookup via git worktree, values hidden, Keychain argv and quoting
 src/voiceqa/init.py — voiceqa init: detect stack, e2e, dev URL, each with its source file:line; database candidates only as a question; write .voiceqa/ and the project skill (.mcp.json only with --mcp)

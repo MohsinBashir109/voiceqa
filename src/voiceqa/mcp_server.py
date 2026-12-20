@@ -8,6 +8,7 @@ import asyncio
 import functools
 import inspect
 import json
+import os
 import re
 import shlex
 import time
@@ -21,7 +22,7 @@ from urllib.parse import urljoin
 from mcp.server.fastmcp import FastMCP
 from pydantic import ValidationError
 
-from voiceqa import __version__, credentials, credentials_page, doctor, e2e
+from voiceqa import __version__, control_page, credentials, credentials_page, doctor, e2e
 from voiceqa.bugs import BugError, BugReport, file_report, write_markdown
 from voiceqa.checks import Finding, apimode, consistency, known, record, rules
 from voiceqa.checks.apimode import PathError, load_api, walk_pages
@@ -52,6 +53,10 @@ MAX_LISTED = 20
 GENERIC_FIX = "If it is about the browser, the database or the e2e setup, call doctor."
 CREDENTIALS_FIX = (
     "Call credentials_request(); the user fills a local page; never ask for values in chat."
+)
+START_NOTE = (
+    "The run page opened in the user's browser. Browser actions wait until they press Start "
+    "voice QA there: tell them, and go on once they say they did."
 )
 _DATABASES: dict[str, tuple[DatabaseChoice, ...]] = {
     "local": ("local", "none"),
@@ -342,13 +347,28 @@ class _OpenRun:
     problems: list[str] = field(default_factory=list)
     # Calls the checks sent themselves: never what the screen shows.
     sent_files: set[str] = field(default_factory=set)
+    # The run's page in the user's browser; driving waits for its Start button.
+    page: control_page.ControlPage | None = None
+
+
+def _exit_now() -> None:
+    os._exit(0)  # the run page's Turn off: Claude Code sees the voiceqa server gone
 
 
 class Session:
     """The server's state: one shared driver and at most one open run."""
 
-    def __init__(self, make_driver: Callable[[], "Driver"]) -> None:
+    def __init__(
+        self,
+        make_driver: Callable[[], "Driver"],
+        *,
+        wait_for_start: bool = True,
+        exit_process: Callable[[], None] = _exit_now,
+    ) -> None:
         self._make_driver = make_driver
+        self.wait_for_start = wait_for_start
+        self._exit_process = exit_process
+        self._turning_off: asyncio.Task[None] | None = None
         self._driver: Driver | None = None
         self._lifecycle = asyncio.Lock()
         self._asking = asyncio.Lock()
@@ -366,6 +386,50 @@ class Session:
             made.recorder.on_call = self._record_landed
             self._driver = made
         return self._driver
+
+    def driving(self) -> "Driver":
+        """The driver, for tools that act in the test browser: not before the user pressed Start."""
+        page = self.open.page if self.open else None
+        if page is not None and not page.started.is_set():
+            raise Refused(
+                "the user has not pressed Start voice QA on the run page yet",
+                "Tell the user the run page is open in their browser; once they say they "
+                "pressed Start voice QA, try again.",
+            )
+        return self.driver()
+
+    async def run_plan(self, steps: list[str]) -> dict[str, Any]:
+        if self.open is not None and self.open.page is not None:
+            self.open.page.set_plan(steps)
+        return await self.driver().run_plan(steps)
+
+    async def turn_off(self) -> None:
+        """The run page's Turn off: end the run, close the test browser, stop this server."""
+        try:
+            if self.open is not None:
+                await self.run_end("stopped", "Turned off by the user on the run page.")
+            if self._driver is not None:
+                await self._driver.quit()
+        finally:
+            self._exit_process()
+
+    async def _open_page(self, run: Run, environment: str, steps: list[str]) -> str | None:
+        """Open the run's page in the user's browser; a note when it could not open."""
+        loop = asyncio.get_running_loop()
+
+        def turn_off() -> None:  # called from the page's HTTP thread
+            def spawn() -> None:
+                self._turning_off = asyncio.ensure_future(self.turn_off())
+
+            loop.call_soon_threadsafe(spawn)
+
+        page = control_page.ControlPage(run.goal, environment, steps, on_off=turn_off)
+        page.serve()
+        if await asyncio.to_thread(control_page.open_default, page.url) is False:
+            await asyncio.to_thread(page.close)
+            return "the run page could not open in the user's browser, so driving does not wait"
+        cast(_OpenRun, self.open).page = page
+        return None
 
     def _require(self) -> _OpenRun:
         if self.open is None:
@@ -482,6 +546,7 @@ class Session:
             driver.use_policy(policy)
             steps = plan or [goal]
             shown = await driver.run_plan(steps)
+            note = await self._open_page(run, environment, steps) if self.wait_for_start else None
         result: dict[str, Any] = {
             "ok": True,
             "run_id": run.id,
@@ -494,6 +559,11 @@ class Session:
             "database": choice,
             "plan": shown.get("plan", steps),
         }
+        if self.open is not None and self.open.page is not None:
+            result["waiting_for_start"] = True
+            result["note"] = START_NOTE
+        elif note is not None:
+            result["note"] = note
         if found is not None:
             remember_secrets(found.values.values())
             result["credentials"] = found.public()
@@ -539,6 +609,8 @@ class Session:
                     current.db.close()
                 if self._driver is not None:
                     self._driver.use_policy(current.restore)
+                if current.page is not None:
+                    await asyncio.to_thread(current.page.close)
             pruned = RunStore(current.project).prune()
         result: dict[str, Any] = {
             "ok": True,
@@ -954,10 +1026,16 @@ def _paragraph(current: _OpenRun) -> str:
     return text
 
 
-def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
+def build(
+    make_driver: Callable[[], "Driver"] = _default_driver,
+    *,
+    wait_for_start: bool = True,
+    exit_process: Callable[[], None] = _exit_now,
+) -> FastMCP:
     server = FastMCP("voiceqa")
-    session = Session(make_driver)
+    session = Session(make_driver, wait_for_start=wait_for_start, exit_process=exit_process)
     driver = session.driver
+    driving = session.driving
 
     def tool(name: str | None = None) -> Callable[[F], F]:
         def register(work: F) -> F:
@@ -987,8 +1065,10 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
         `environment` names one in .voiceqa/profile.toml; writes and dry_run may only make it
         stricter. If the result has `needs_input: "database"`, ask the user and call again with
         database set to their answer (local or none); never choose for them. With
-        `needs_input: "credentials"` the run is started: call credentials_request. One run
-        at a time; `project` defaults to the server's folder.
+        `needs_input: "credentials"` the run is started: call credentials_request. With
+        `waiting_for_start: true` the run page opened in the user's browser: browser actions are
+        refused until they press Start voice QA there, so tell them and wait. One run at a time;
+        `project` defaults to the server's folder.
         """
         return await session.run_start(goal, environment, plan, writes, dry_run, database, project)
 
@@ -1004,9 +1084,10 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
         return await session.run_end(outcome, summary)
 
     @tool()
+    @_safe
     async def browser_open(url: str) -> dict[str, Any]:
         """Open an http(s) URL in the test browser's current tab. Old refs become stale."""
-        return await driver().open(url)
+        return await driving().open(url)
 
     @tool()
     async def browser_snapshot() -> dict[str, Any]:
@@ -1018,6 +1099,7 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
         return await driver().snapshot()
 
     @tool()
+    @_safe
     async def browser_click(
         ref: str | None = None,
         role: str | None = None,
@@ -1037,9 +1119,10 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
         for them to say continue), `stopped` (they pressed Stop or Escape twice), or
         `companion: "unavailable"` (the panel cannot show on this page, so confirmations are no).
         """
-        return await driver().click(ref, role=role, name=name, dry_run=dry_run, writes=writes)
+        return await driving().click(ref, role=role, name=name, dry_run=dry_run, writes=writes)
 
     @tool()
+    @_safe
     async def browser_type(
         ref: str,
         text: str,
@@ -1051,21 +1134,23 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
 
         Submitting is gated like clicking the form's submit button; see browser_click.
         """
-        return await driver().type(ref, text, submit=submit, dry_run=dry_run, writes=writes)
+        return await driving().type(ref, text, submit=submit, dry_run=dry_run, writes=writes)
 
     @tool()
+    @_safe
     async def browser_select(
         ref: str, option: str, dry_run: bool = False, writes: Writes | None = None
     ) -> dict[str, Any]:
         """Choose an option, by value or label, in a native select element by ref (gated)."""
-        return await driver().select(ref, option, dry_run=dry_run, writes=writes)
+        return await driving().select(ref, option, dry_run=dry_run, writes=writes)
 
     @tool()
+    @_safe
     async def browser_press(
         key: str, dry_run: bool = False, writes: Writes | None = None
     ) -> dict[str, Any]:
         """Press a key on the focused element, such as Enter, Escape, Tab or Control+A (gated)."""
-        return await driver().press(key, dry_run=dry_run, writes=writes)
+        return await driving().press(key, dry_run=dry_run, writes=writes)
 
     @tool()
     async def browser_wait(
@@ -1087,7 +1172,7 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
         progress with run_step. It also clears a pause or a stop, so after the user stopped a
         run, call it only when they ask to go on.
         """
-        return await driver().run_plan(steps)
+        return await session.run_plan(steps)
 
     @tool()
     async def run_step(step: int) -> dict[str, Any]:

@@ -163,6 +163,12 @@ countdown, "No answer means no". Paused, you took over: "Claude will re-read the
 what changed. Continue from Claude Code.", End run. Popover surface, 0.5px border, 12px radius,
 13px text, no emoji, plain sans-serif; follows the page's light or dark scheme.
 
+Run page (decided 2026-12-20): run_start opens a page on 127.0.0.1 in the user's own browser
+(token path, Host and Origin checks; Claude never gets its address) with the goal, the plan,
+Start voice QA and Turn off voice QA. On every run, browser open/click/type/select/press are
+refused until the user presses Start. Turn off ends the run (outcome "stopped"), closes the test
+browser and exits the voiceqa server. run_end closes the page. If it cannot open, nothing waits.
+
 ## Safety
 
 - Database: read-only transactions always. Local projects use the local database found in the

@@ -111,7 +111,7 @@ async def test_a_spoken_flow_on_the_shop(
     with _shop(db_path, bug) as url:
         project = _project(tmp_path / "project", url, db_path)
         drv = Driver(browser, headless=True, shots_dir=tmp_path / "shots", pointer_seconds=0)
-        server = build(lambda: drv)
+        server = build(lambda: drv, wait_for_start=False)
 
         async def call(tool: str, **args: Any) -> dict[str, Any]:
             _, result = cast(tuple[Any, dict[str, Any]], await server.call_tool(tool, args))

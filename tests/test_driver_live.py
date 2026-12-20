@@ -121,6 +121,19 @@ async def driver(browser: Path, tmp_path: Path) -> AsyncIterator[Driver]:
     assert chrome.find_running(browser) is not None
 
 
+async def test_quit_closes_the_test_browser(tmp_path: Path, shop: str) -> None:
+    profile = tmp_path / "profile"
+    await asyncio.to_thread(chrome.launch, profile, headless=True)
+    drv = Driver(profile, headless=True, shots_dir=tmp_path, pointer_seconds=0)
+    assert (await drv.open(shop))["ok"]
+    await drv.quit()
+    for _ in range(100):
+        if chrome.find_running(profile) is None:
+            break
+        await asyncio.sleep(0.05)
+    assert chrome.find_running(profile) is None
+
+
 def ref(snapshot: str, line: str) -> str:
     found = re.search(re.escape(line) + r"(?: \[\w+\])* \[ref=((?:f\d+)?e\d+)\]", snapshot)
     assert found, f"{line} not in snapshot:\n{snapshot}"

@@ -207,7 +207,7 @@ async def test_the_skill_on_the_example_shop(
     db_path = tmp_path / "shop.db"
     with _shop(db_path) as url:
         drv = Driver(browser, headless=True, shots_dir=tmp_path / "shots", pointer_seconds=0)
-        server = build(lambda: drv)
+        server = build(lambda: drv, wait_for_start=False)
 
         async def call(tool: str, **args: Any) -> dict[str, Any]:
             _, result = cast(tuple[Any, dict[str, Any]], await server.call_tool(tool, args))

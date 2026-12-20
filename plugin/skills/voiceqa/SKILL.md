@@ -93,6 +93,8 @@ Always:
      opened in their own browser to fill in. Never ask for the values in chat.
    - First run on a deployed environment, or the user is unsure: add `dry_run=True` (it
      points at the target and says what it would do, acting on nothing).
+   - Result `waiting_for_start: true`: tell the user to press Start voice QA on the run page
+     that opened in their browser, and wait until they say they did (actions are refused).
    - Say one line: run id, environment, writes, database.
 3. For each plan step N:
    1. `run_step(step=N)`.

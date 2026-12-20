@@ -538,6 +538,17 @@ class Driver:
             self._acting.close()  # closing the file releases the lock
             self._acting = None
 
+    async def quit(self) -> None:
+        """Close the test browser itself, then let go of it: voiceqa is being turned off."""
+        found = await asyncio.to_thread(chrome.find_running, self.profile)
+        if found is not None:
+            with contextlib.suppress(DriverError, chrome.ChromeError, PlaywrightError):
+                browser = (await self._ensure()).browser
+                if browser is not None:
+                    session = await browser.new_browser_cdp_session()
+                    await session.send("Browser.close")
+        await self.close()
+
     async def _act(
         self,
         name: str,

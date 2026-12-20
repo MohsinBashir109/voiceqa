@@ -1,19 +1,23 @@
 """The run tools of the MCP server, driven in process with a fake driver and a SQLite database."""
 
+import asyncio
 import contextlib
+import http.client
 import json
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import urlsplit
 
 import pytest
 
-from voiceqa import credentials, credentials_page, doctor, mcp_server, redact
+from voiceqa import control_page, credentials, credentials_page, doctor, mcp_server, redact
 from voiceqa.capture import Captured, NetworkCall, Recorder, Screenshot, Step
 from voiceqa.checks import Finding
 from voiceqa.credentials_page import Submitted
@@ -182,6 +186,7 @@ class FakeDriver:
         self.reads: list[bool] = []
         self.hidden = 0
         self.halted = False
+        self.quits = 0
 
     def use_policy(self, policy: Policy) -> None:
         self.policy = policy
@@ -228,6 +233,9 @@ class FakeDriver:
     def summary(self) -> dict[str, Any]:
         return {"steps": []}
 
+    async def quit(self) -> None:
+        self.quits += 1
+
 
 async def call(server: Any, tool: str, args: dict[str, Any]) -> dict[str, Any]:
     # FastMCP annotates call_tool loosely; at runtime it returns (content, structured).
@@ -268,7 +276,7 @@ def project(tmp_path: Path) -> Project:
         conn.executemany("INSERT INTO products VALUES (?, ?)", [(1, 1250), (2, 300)])
         conn.execute("INSERT INTO orders VALUES (7, 2500)")
     fake = FakeDriver()
-    made = Project(root, db, fake, build(lambda: cast(Driver, fake)))
+    made = Project(root, db, fake, build(lambda: cast(Driver, fake), wait_for_start=False))
     made.write(
         ".voiceqa/profile.toml", PROFILE.format(db=db, python=sys.executable, code=0).strip()
     )
@@ -282,6 +290,64 @@ def checks_file(started: dict[str, Any]) -> list[dict[str, Any]]:
     return cast(
         list[dict[str, Any]], json.loads((Path(started["folder"]) / "checks.json").read_text())
     )
+
+
+def press(url: str, button: str) -> int:
+    parts = urlsplit(url)
+    conn = http.client.HTTPConnection("127.0.0.1", parts.port, timeout=5)
+    headers = {"Origin": f"http://127.0.0.1:{parts.port}"}
+    conn.request("POST", f"{parts.path}/{button}", body=b"", headers=headers)
+    status = conn.getresponse().status
+    conn.close()
+    return status
+
+
+async def test_driving_waits_for_start_on_the_run_page(project: Project, opened: list[str]) -> None:
+    exited = threading.Event()
+    server = build(lambda: cast(Driver, project.fake), exit_process=exited.set)
+    args = {"goal": "Check the books", "environment": "local", "project": str(project.root)}
+    started = await call(server, "run_start", args)
+    assert started["ok"], started
+    assert started["waiting_for_start"] is True
+    [url] = opened
+    assert url not in json.dumps(started)  # Claude never gets the page's address
+
+    for tool, tool_args in [("browser_click", {"ref": "e1"}), ("browser_open", {"url": ORIGIN})]:
+        refused = await call(server, tool, tool_args)
+        assert refused["ok"] is False
+        assert "Start voice QA" in refused["error"]
+    assert project.fake.page.url != ORIGIN
+    assert (await call(server, "run_plan", {"steps": ["Open", "Check"]}))["ok"]
+
+    assert await asyncio.to_thread(press, url, "start") == 303
+    assert (await call(server, "browser_click", {"ref": "e1"}))["ok"]
+
+    assert await asyncio.to_thread(press, url, "off") == 200
+    for _ in range(100):
+        if exited.is_set():
+            break
+        await asyncio.sleep(0.02)
+    assert exited.is_set()
+    assert project.fake.quits == 1
+    run = json.loads((Path(started["folder"]) / "run.json").read_text())
+    assert run["outcome"] == "stopped"
+
+
+async def test_run_end_closes_the_page_and_a_page_that_cannot_open_does_not_block(
+    project: Project, opened: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server = build(lambda: cast(Driver, project.fake))
+    args = {"goal": "Check the books", "environment": "local", "project": str(project.root)}
+    assert (await call(server, "run_start", args))["waiting_for_start"] is True
+    assert (await call(server, "run_end", {"outcome": "passed", "summary": "ok"}))["ok"]
+    with pytest.raises(ConnectionRefusedError):
+        http.client.HTTPConnection("127.0.0.1", urlsplit(opened[0]).port, timeout=2).connect()
+
+    monkeypatch.setattr(control_page, "open_default", lambda url: False)
+    started = await call(server, "run_start", args)
+    assert "waiting_for_start" not in started
+    assert "could not open" in started["note"]
+    assert (await call(server, "browser_click", {"ref": "e1"}))["ok"]
 
 
 async def test_without_a_profile_every_tool_points_to_init(tmp_path: Path) -> None:
