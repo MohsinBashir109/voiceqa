@@ -34,10 +34,10 @@ plugin/skills/voiceqa/SKILL.md — plugin skill: first run, watch, check, e2e, b
 src/voiceqa/doctor.py — environment checks with fixes; run_checks() for the CLI and MCP
 tests/test_doctor.py — doctor checks with fakes; CLI exit codes and --json
 src/voiceqa/profile.py — .voiceqa/profile.toml models (strict), load with key-path errors, dump; refuses URLs with passwords
-src/voiceqa/init.py — voiceqa init: detect stack, e2e, dev URL, database env var; write .voiceqa/ and the project skill (.mcp.json only with --mcp)
+src/voiceqa/init.py — voiceqa init: detect stack, e2e, dev URL, each with its source file:line; database candidates only as a question; write .voiceqa/ and the project skill (.mcp.json only with --mcp)
 src/voiceqa/templates/project-skill.md — template for the project's .claude/skills/voiceqa/SKILL.md
 tests/test_profile.py — profile round trip, strictness, key-path errors, password refusal
-tests/test_init.py — init on fixture projects; tree snapshot proves no other file changes
+tests/test_init.py — init on fixture projects: sources in render, database vars asked not written; tree snapshot proves no other file changes
 src/voiceqa/driver.py — Driver: Claude's browser actions as recorded steps; snapshot refs, highlight, redacted results
 tests/test_driver.py — driver result shaping, refs, URL refusal, waits with fakes (no browser)
 tests/test_driver_live.py — live: driver drives a local form end to end, calls attributed to steps
@@ -84,5 +84,5 @@ tests/test_known.py — case format and errors, pass/fail/tolerance, snapshots o
 examples/shop/.voiceqa/known-answers/order-discount.toml — signed-off discount case (POST /api/orders, total 204.00)
 tests/test_mcp_tools.py — run tools in process with a fake driver and SQLite: lifecycle, one run at a time, database ask, each check recorded, db_query refusals, report_bug posts only after Allow
 tests/test_mcp_live.py — live: a spoken flow on the example shop through the MCP tools, clean and with the calc bug
-tests/test_skill.py — skill frontmatter; every tool and example call in SKILL.md matches mcp_server.build()
+tests/test_skill.py — skill frontmatter; setup and safety rule wording; every tool and example call in SKILL.md matches mcp_server.build()
 tests/test_skill_live.py — live: the plugin skill followed literally on a copy of the example shop

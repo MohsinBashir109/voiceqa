@@ -1,8 +1,8 @@
 """A dry rehearsal of the plugin skill on the example shop. Run with `pytest -m live`.
 
 This test plays Claude following plugin/skills/voiceqa/SKILL.md literally: first run (doctor,
-init dry run, at most 5 questions, init, profile, baseline e2e), a watch run, the database
-question on a deployed environment, a bug report, and rule and known-answer sign-off.
+init dry run with sources, one question at a time, init, profile, baseline e2e), a watch run, a
+deployed environment with no database, a bug report, and rule and known-answer sign-off.
 """
 
 import asyncio
@@ -131,7 +131,7 @@ def _sign_command() -> str:
 
 
 def _profile(url: str, db_path: Path) -> str:
-    """The profile after step 5: init's file plus the user's answers to the questions."""
+    """The profile after step 6: init's file plus the user's answers to the questions."""
     return f"""# voiceqa project profile, written by `voiceqa init`. Edit freely.
 
 [project]
@@ -145,7 +145,7 @@ writes = "allow"
 
 [environments.staging]
 url = "{url}"
-database = "ask"
+database = "none"
 writes = "observe"
 
 [database.local]
@@ -236,12 +236,18 @@ async def _first_run(project: Path, url: str, db_path: Path, call: Any) -> None:
     assert dry.returncode == 0, dry.stderr
     assert "Dry run: nothing was written." in dry.stdout
     assert _tree(project) == before
-    asked = dry.stdout.split("Ask the user:\n", 1)[1].strip().splitlines()
+    detected, asked_text = dry.stdout.split("Ask the user:\n", 1)
+    asked = asked_text.strip().splitlines()
 
-    # 4. At most 5 questions in one message.
-    assert 1 <= len(asked) <= 5, asked
+    # 4. Every detected value names the file it came from.
+    assert "dev_url: " in detected
+    assert "(from " in detected.split("dev_url: ", 1)[1].splitlines()[0], detected
 
-    # 5. voiceqa init . then the profile with the answers.
+    # 5. One question per message; the user names the local database, init never picks one.
+    assert asked, dry.stdout
+    assert any("local database" in q for q in asked), asked
+
+    # 6. voiceqa init . then the profile with the answers.
     real = _bash("voiceqa init .", project)
     assert real.returncode == 0, real.stderr
     assert (project / ".claude/skills/voiceqa/SKILL.md").read_text().count("# voiceqa in ") == 1
@@ -251,13 +257,13 @@ async def _first_run(project: Path, url: str, db_path: Path, call: Any) -> None:
     statuses = {c["name"]: c["status"] for c in checked["checks"]}
     assert statuses["Project profile"] == statuses["E2E command"] == "ok", checked
 
-    # 6. Draft only the obvious: a proposed rule and an unsigned snapshot.
+    # 7. Draft only the obvious: a proposed rule and an unsigned snapshot.
     (project / ".voiceqa/catalog/rules/orders.toml").write_text(PROPOSED_RULE)
     snapshots = project / ".voiceqa/known-answers/snapshots"
     snapshots.mkdir()
     (snapshots / "small-order.toml").write_text(SNAPSHOT)
 
-    # 7. run_e2e() once as the baseline. A failure here is reported as already there, not
+    # 8. run_e2e() once as the baseline. A failure here is reported as already there, not
     # asserted away: the shop's order test can time out on a busy machine.
     baseline = await call("run_e2e")
     assert "error" not in baseline, baseline
@@ -325,19 +331,9 @@ async def _watch(url: str, call: Any) -> None:
 
 async def _deployed(url: str, call: Any) -> None:
     plan = ["Open order 1", "Try to delete it", "Check the products"]
-    asked = await call(
-        "run_start", goal="Look at order 1", environment="staging", plan=plan, dry_run=True
-    )
-    assert asked["needs_input"] == "database"
-    assert asked["choices"] == ["local", "deployed", "none"]
-    # The user answers "none".
+    # A deployed environment has no database, so nothing is asked.
     started = await call(
-        "run_start",
-        goal="Look at order 1",
-        environment="staging",
-        plan=plan,
-        dry_run=True,
-        database="none",
+        "run_start", goal="Look at order 1", environment="staging", plan=plan, dry_run=True
     )
     assert started["ok"], started
     assert (started["writes"], started["dry_run"], started["database"]) == (

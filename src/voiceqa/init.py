@@ -11,7 +11,7 @@ from pathlib import Path
 from string import Template
 from typing import Any, Literal
 
-from voiceqa.profile import E2E, Database, Environment, Profile, Project, dump
+from voiceqa.profile import E2E, Environment, Profile, Project, dump
 
 MCP_ENTRY: dict[str, Any] = {"command": "voiceqa", "args": ["mcp"]}
 JUNIT_PATH = ".voiceqa/runs/e2e-junit.xml"
@@ -64,6 +64,8 @@ class InitReport:
     profile: Profile
     dry_run: bool
     detected: dict[str, str] = field(default_factory=dict)
+    # Where each detected value was read: "vite.config.ts:12", "package.json scripts.dev".
+    sources: dict[str, str] = field(default_factory=dict)
     files: list[FileAction] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     questions: list[str] = field(default_factory=list)
@@ -95,6 +97,7 @@ def run(
         raise NotADirectoryError(f"{project_dir} is not a directory")
     dirs = [_read_dir(d) for d in [root, *_subdirs(root)]]
     detected: dict[str, str] = {}
+    sources: dict[str, str] = {}
     warnings: list[str] = []
     questions = ["Which environment is production, and what is its URL?"]
 
@@ -103,27 +106,49 @@ def run(
     if not stack:
         questions.append("What is this app built with? No package.json or Python project found.")
 
-    dev_url = _dev_url(dirs)
-    detected["dev_url"] = dev_url
+    dev_urls = _dev_urls(root, dirs)
+    dev_url = dev_urls[0][0]
+    if len(dev_urls) == 1:
+        detected["dev_url"], sources["dev_url"] = dev_urls[0]
+    else:
+        listing = ", ".join(f"{url} ({source})" for url, source in dev_urls)
+        detected["dev_url"] = f"candidates {listing}"
+        questions.append(
+            f"Which of these is the app to test? {listing}. "
+            f"{dev_url} is in the profile only as a placeholder until you pick."
+        )
 
-    databases = _databases(root, dirs)
-    database: dict[str, Database] = {}
+    # A detected database variable is only a candidate: it may point at a deployed database,
+    # so it stays out of the profile until the user names the local one.
+    databases = _grouped_databases(root, dirs)
     if databases:
-        var, source, engine = databases[0]
-        database["local"] = Database(url_env=var)
-        detected["database"] = f"{var} in {source} ({engine})"
-        others = sorted({f"{v} in {s}" for v, s, _ in databases[1:]} - {f"{var} in {source}"})
-        if others:
-            warnings.append(f"Several database URLs found; using {var} from {source}.")
-            questions.append(f"Is {var} the local database? Also found: {', '.join(others)}.")
+        if len(databases) == 1:
+            [(var, (engines, places))] = databases.items()
+            detected["database"] = f"{var} ({', '.join(engines)})"
+            sources["database"] = ", ".join(places)
+        else:
+            detected["database"] = ", ".join(
+                f"{var} ({', '.join(engines)}; {', '.join(places)})"
+                for var, (engines, places) in databases.items()
+            )
+        candidates = "; ".join(
+            f"{var} from {', '.join(places)}" for var, (_, places) in databases.items()
+        )
+        questions.append(
+            f"Which of these, if any, is the LOCAL database for this project? {candidates}. "
+            "None is used until you name it."
+        )
     else:
         detected["database"] = "none found"
-        questions.append("Where is the local database? Name the environment variable with its URL.")
+        questions.append(
+            "Is there a local database for this project? Name the environment variable with its "
+            "URL, or the sqlite file."
+        )
 
     found_e2e = _e2e(root, dirs)
     e2e = None
     if found_e2e:
-        detected["e2e"], e2e = found_e2e
+        detected["e2e"], e2e, sources["e2e"] = found_e2e
         if e2e.results == "command" and not e2e.pass_pattern:
             questions.append(
                 "What does the e2e runner print when tests pass and when one fails? "
@@ -136,15 +161,12 @@ def run(
 
     profile = Profile(
         project=Project(name=_project_name(root, dirs[0]), stack=stack),
-        environments={
-            "dev": Environment(
-                url=dev_url, database="local" if database else "none", writes="allow"
-            )
-        },
-        database=database,
+        environments={"dev": Environment(url=dev_url, database="none", writes="allow")},
         e2e=e2e,
     )
-    report = InitReport(root, profile, dry_run, detected, warnings=warnings, questions=questions)
+    report = InitReport(
+        root, profile, dry_run, detected, sources, warnings=warnings, questions=questions
+    )
 
     skill = Template(files("voiceqa").joinpath("templates/project-skill.md").read_text("utf-8"))
     planned = {
@@ -181,7 +203,11 @@ def render(report: InitReport) -> str:
         if report.dry_run
         else f"voiceqa init in {report.project_dir}"
     ]
-    lines += ["", "Detected:", *(f"  {k}: {v}" for k, v in report.detected.items()), "", "Files:"]
+    lines += ["", "Detected:"]
+    for key, value in report.detected.items():
+        source = report.sources.get(key)
+        lines.append(f"  {key}: {value}" + (f"  (from {source})" if source else ""))
+    lines += ["", "Files:"]
     for f in report.files:
         lines.append(f"  {f.action:<9} {f.path}" + (f"  ({f.reason})" if f.reason else ""))
     if report.warnings:
@@ -271,31 +297,64 @@ def _project_name(root: Path, top: _Dir) -> str:
     return name if isinstance(name, str) and name else root.name
 
 
-def _dev_url(dirs: list[_Dir]) -> str:
-    frontend_first = sorted(dirs, key=lambda d: not ({"vite", "next", "react"} & d.js))
-    for d in frontend_first:
-        scripts = _dict(d.package.get("scripts"))
-        for name in ("dev", "start", "serve"):
-            if isinstance(scripts.get(name), str) and (port := _PORT_FLAG.search(scripts[name])):
-                return f"http://localhost:{port[1]}"
-        for config in sorted(d.path.glob("vite.config.*")):
-            if port := re.search(r"\bport\s*:\s*(\d{2,5})\b", config.read_text("utf-8", "replace")):
-                return f"http://localhost:{port[1]}"
-        if "vite" in d.js:
-            return "http://localhost:5173"
-        if "next" in d.js:
-            return "http://localhost:3000"
+def _dev_urls(root: Path, dirs: list[_Dir]) -> list[tuple[str, str]]:
+    """Candidate dev URLs, each with where it came from; frontends win over other packages."""
+    for frontend in (True, False):
+        group = [d for d in dirs if bool({"vite", "next", "react"} & d.js) == frontend]
+        found: dict[str, str] = {}
+        for d in group:
+            if candidate := _package_url(root, d):
+                found.setdefault(*candidate)
+        if found:
+            return list(found.items())
     for d in dirs:
-        if {"django", "fastapi"} & d.py:
-            return "http://localhost:8000"
-        if "flask" in d.py:
-            return "http://localhost:5000"
-    return "http://localhost:3000"
+        for framework, default in (("django", 8000), ("fastapi", 8000), ("flask", 5000)):
+            if framework in d.py:
+                where = _rel(root, d.path) if d.path != root else "the project"
+                return [
+                    (
+                        f"http://localhost:{default}",
+                        f"{framework}'s default port; {framework} is a dependency of {where}",
+                    )
+                ]
+    return [("http://localhost:3000", "a guess; no port found in the project")]
 
 
-def _databases(root: Path, dirs: list[_Dir]) -> list[tuple[str, str, str]]:
-    """(variable, file it is in, engine) for each database URL; the URL itself is never kept."""
-    found: list[tuple[str, str, str]] = []
+def _package_url(root: Path, d: _Dir) -> tuple[str, str] | None:
+    package = _rel(root, d.path / "package.json")
+    scripts = _dict(d.package.get("scripts"))
+    for name in ("dev", "start", "serve"):
+        if isinstance(scripts.get(name), str) and (port := _PORT_FLAG.search(scripts[name])):
+            return f"http://localhost:{port[1]}", f"{package} scripts.{name}"
+    for config in sorted(d.path.glob("vite.config.*")):
+        text = config.read_text("utf-8", "replace")
+        if port := re.search(r"\bport\s*:\s*(\d{2,5})\b", text):
+            return f"http://localhost:{port[1]}", _at(root, config, text, port.start())
+    if "vite" in d.js:
+        return "http://localhost:5173", f"vite's default port; vite is in {package}"
+    if "next" in d.js:
+        return "http://localhost:3000", f"next's default port; next is in {package}"
+    return None
+
+
+def _at(root: Path, path: Path, text: str, offset: int) -> str:
+    return f"{_rel(root, path)}:{text.count(chr(10), 0, offset) + 1}"
+
+
+def _grouped_databases(root: Path, dirs: list[_Dir]) -> dict[str, tuple[list[str], list[str]]]:
+    """Per variable name: its engines and every place it is set (file:line, sqlite path)."""
+    grouped: dict[str, tuple[list[str], list[str]]] = {}
+    for var, source, engine, path in _databases(root, dirs):
+        engines, places = grouped.setdefault(var, ([], []))
+        place = f"{source} (sqlite file: {path})" if path else source
+        engines.extend([engine] if engine not in engines else [])
+        places.extend([place] if place not in places else [])
+    return grouped
+
+
+def _databases(root: Path, dirs: list[_Dir]) -> list[tuple[str, str, str, str | None]]:
+    """(variable, file:line, engine, sqlite path) per database URL; other URLs are never kept."""
+    found: list[tuple[str, str, str, str | None]] = []
     for d in dirs:
         env_files = [d.path / ".env.local", d.path / ".env"]
         compose_files = sorted(
@@ -305,19 +364,25 @@ def _databases(root: Path, dirs: list[_Dir]) -> list[tuple[str, str, str]]:
             *((p, _ENV_LINE) for p in env_files),
             *((p, _COMPOSE_LINE) for p in compose_files),
         ]:
-            for name, value in _assignments(path, line_re):
+            for number, name, value in _numbered_assignments(path, line_re):
                 engine = _engine(value)
                 if engine and _DB_VAR.fullmatch(name.upper()):
-                    found.append((name, _rel(root, path), engine))
+                    sqlite = value if engine == "sqlite" else None
+                    found.append((name, f"{_rel(root, path)}:{number}", engine, sqlite))
     return found
 
 
 def _assignments(path: Path, line_re: re.Pattern[str]) -> Iterator[tuple[str, str]]:
+    for _, name, value in _numbered_assignments(path, line_re):
+        yield name, value
+
+
+def _numbered_assignments(path: Path, line_re: re.Pattern[str]) -> Iterator[tuple[int, str, str]]:
     if not path.is_file():
         return
-    for line in path.read_text("utf-8", errors="replace").splitlines():
+    for number, line in enumerate(path.read_text("utf-8", errors="replace").splitlines(), 1):
         if match := line_re.match(line):
-            yield match[1], match[2].strip().strip("\"'")
+            yield number, match[1], match[2].strip().strip("\"'")
 
 
 def _engine(url: str) -> str | None:
@@ -331,7 +396,8 @@ def _engine(url: str) -> str | None:
     return None
 
 
-def _e2e(root: Path, dirs: list[_Dir]) -> tuple[str, E2E] | None:
+def _e2e(root: Path, dirs: list[_Dir]) -> tuple[str, E2E, str] | None:
+    """(runner, e2e settings, the file they were read from)."""
     for d in dirs:
         found = _playwright(root, d) or _cypress(root, d) or _pytest(root, d) or _custom(root, d)
         if found:
@@ -343,7 +409,7 @@ def _cd(root: Path, d: _Dir) -> str:
     return "" if d.path == root else f"cd {_rel(root, d.path)} && "
 
 
-def _playwright(root: Path, d: _Dir) -> tuple[str, E2E] | None:
+def _playwright(root: Path, d: _Dir) -> tuple[str, E2E, str] | None:
     configs = [
         p for p in sorted(d.path.glob("playwright.config.*")) if p.suffix in _JS_CONFIG_SUFFIXES
     ]
@@ -371,11 +437,13 @@ def _playwright(root: Path, d: _Dir) -> tuple[str, E2E] | None:
         junit_path=junit_path,
         example_test=_example_test(root, tests),
     )
-    return "playwright", e2e
+    return "playwright", e2e, _rel(root, configs[0])
 
 
-def _cypress(root: Path, d: _Dir) -> tuple[str, E2E] | None:
-    if not any((d.path / f"cypress.config{s}").is_file() for s in _JS_CONFIG_SUFFIXES):
+def _cypress(root: Path, d: _Dir) -> tuple[str, E2E, str] | None:
+    configs = [d.path / f"cypress.config{s}" for s in _JS_CONFIG_SUFFIXES]
+    config = next((c for c in configs if c.is_file()), None)
+    if config is None:
         return None
     tests = d.path / "cypress" / "e2e"
     e2e = E2E(
@@ -386,10 +454,10 @@ def _cypress(root: Path, d: _Dir) -> tuple[str, E2E] | None:
         fail_pattern=r"\d+ of \d+ failed",
         example_test=_example_test(root, tests),
     )
-    return "cypress", e2e
+    return "cypress", e2e, _rel(root, config)
 
 
-def _pytest(root: Path, d: _Dir) -> tuple[str, E2E] | None:
+def _pytest(root: Path, d: _Dir) -> tuple[str, E2E, str] | None:
     if "pytest-playwright" not in d.py:
         return None
     tests = _first_dir(d.path, "e2e", "tests/e2e", "tests")
@@ -402,10 +470,10 @@ def _pytest(root: Path, d: _Dir) -> tuple[str, E2E] | None:
         junit_path=JUNIT_PATH,
         example_test=_example_test(root, tests) if tests else None,
     )
-    return "pytest-playwright", e2e
+    return "pytest-playwright", e2e, _declared(root, d.path, "pytest-playwright")
 
 
-def _custom(root: Path, d: _Dir) -> tuple[str, E2E] | None:
+def _custom(root: Path, d: _Dir) -> tuple[str, E2E, str] | None:
     runners = {
         ".sh": "bash",
         ".py": _python(d.path),
@@ -432,8 +500,18 @@ def _custom(root: Path, d: _Dir) -> tuple[str, E2E] | None:
                 results="command",
                 example_test=_example_test(root, folder),
             )
-            return "custom runner", e2e
+            return "custom runner", e2e, _rel(root, script)
     return None
+
+
+def _declared(root: Path, path: Path, package: str) -> str:
+    """file:line where a Python dependency is declared, matching `_` and `-` alike."""
+    name = re.compile(re.escape(package).replace("\\-", "[-_]"), re.IGNORECASE)
+    for file in [path / "pyproject.toml", *sorted(path.glob("requirements*.txt"))]:
+        text = file.read_text("utf-8", "replace") if file.is_file() else ""
+        if found := name.search(text):
+            return _at(root, file, text, found.start())
+    return _rel(root, path / "pyproject.toml")
 
 
 def _python(path: Path) -> str:

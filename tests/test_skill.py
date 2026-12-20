@@ -77,6 +77,30 @@ def test_skills_use_plain_dashes(text: str) -> None:
     assert "\u2013" not in text
 
 
+def test_setup_rules() -> None:
+    text = " ".join(PLUGIN_SKILL.read_text("utf-8").split())
+    for phrase in (
+        "Ask ONE question per message and wait for its answer before the next",
+        'A "yes" approves only the single decision that message asked about',
+        "never treat one yes as approval for several defaults",
+        "read the file and line init names. Tell the user where each value came from",
+        "Never use `DATABASE_URL` or any other database variable unless the user names it",
+        "Only local databases: loopback host, unix socket or sqlite file",
+        'a deployed environment is `database = "none"`',
+        "Never ask the user to paste a password, token or other credential into chat",
+        "Never copy a credentials file between worktrees or folders",
+        "Never type a password, token or card number",
+        "Never answer a confirmation",
+        "Observe-only",
+    ):
+        assert phrase in text, phrase
+    assert "at most 5 questions" not in text
+    assert "deployed read-only" not in text
+    assert "read-only user" not in text
+    template = files("voiceqa").joinpath("templates/project-skill.md").read_text("utf-8")
+    assert 'database = "ask"' not in template
+
+
 def test_plugin_skill_stays_short() -> None:
     assert len(PLUGIN_SKILL.read_text("utf-8").splitlines()) <= 220
 

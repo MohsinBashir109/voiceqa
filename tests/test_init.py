@@ -73,9 +73,16 @@ def test_react_vite_express_playwright(tmp_path: Path) -> None:
     assert profile.project.name == "shop"
     assert profile.project.stack == ["express", "react", "react-router", "vite"]
     assert profile.environments["dev"].url == "http://localhost:5174"
-    assert profile.environments["dev"].database == "local"
-    assert profile.database["local"].url_env == "DATABASE_URL"
-    assert report.detected["database"] == "DATABASE_URL in server/.env (postgres)"
+    assert report.sources["dev_url"] == "web/package.json scripts.dev"
+    # A database variable is only asked about, never written on its own.
+    assert profile.environments["dev"].database == "none"
+    assert profile.database == {}
+    assert report.detected["database"] == "DATABASE_URL (postgres)"
+    assert report.sources["database"] == "server/.env:2"
+    assert any(
+        "LOCAL database" in q and "DATABASE_URL from server/.env:2" in q for q in report.questions
+    )
+    assert report.sources["e2e"] == "playwright.config.ts"
     assert profile.e2e is not None
     assert profile.e2e.results == "junit"
     assert profile.e2e.command == (
@@ -120,8 +127,18 @@ def test_fastapi_pytest_playwright_sqlite(tmp_path: Path) -> None:
     assert profile.project.name == "api"
     assert profile.project.stack == ["fastapi"]
     assert profile.environments["dev"].url == "http://localhost:8000"
-    assert report.detected["database"] == "DATABASE_URL in .env.local (sqlite)"
+    assert (
+        report.sources["dev_url"]
+        == "fastapi's default port; fastapi is a dependency of the project"
+    )
+    assert report.detected["database"] == "DATABASE_URL (sqlite)"
+    assert profile.database == {}
+    assert any(
+        "DATABASE_URL from .env.local:1 (sqlite file: sqlite:///./app.db)" in q
+        for q in report.questions
+    )
     assert report.detected["e2e"] == "pytest-playwright"
+    assert report.sources["e2e"] == "pyproject.toml:5"
     assert profile.e2e is not None
     assert profile.e2e.command == (
         "uv run python -m pytest tests/e2e --junitxml=.voiceqa/runs/e2e-junit.xml"
@@ -152,14 +169,17 @@ def test_custom_python_runner_and_compose_databases(tmp_path: Path) -> None:
     assert profile.project.name == tmp_path.name
     assert profile.project.stack == ["flask"]
     assert profile.environments["dev"].url == "http://localhost:5000"
-    assert profile.database["local"].url_env == "DATABASE_URL"
+    assert profile.database == {}
     assert report.detected["e2e"] == "custom runner"
+    assert report.sources["e2e"] == "e2e/run_e2e.py"
     assert profile.e2e is not None
     assert profile.e2e.command == "python e2e/run_e2e.py"
     assert profile.e2e.results == "command"
     assert profile.e2e.example_test == "e2e/cases/checkout_test.py"
-    assert any("Several database URLs" in w for w in report.warnings)
-    assert any("REPORTING_DB_URL in docker-compose.yml" in q for q in report.questions)
+    question = next(q for q in report.questions if "LOCAL database" in q)
+    assert "DATABASE_URL from docker-compose.yml:4" in question
+    assert "REPORTING_DB_URL from docker-compose.yml:6" in question
+    assert "CACHE_DB_URL" not in question
     assert any("pass_pattern" in q for q in report.questions)
 
 
@@ -179,6 +199,7 @@ def test_cypress_in_a_subfolder_with_next(tmp_path: Path) -> None:
     assert report.profile.project.stack == ["next"]
     assert report.profile.environments["dev"].url == "http://localhost:4100"
     assert report.profile.environments["dev"].database == "none"
+    assert report.sources["e2e"] == "frontend/cypress.config.js"
     e2e = report.profile.e2e
     assert e2e is not None
     assert e2e.command == "cd frontend && npx cypress run"
@@ -208,6 +229,66 @@ def test_playwright_in_a_subfolder_with_its_own_junit(tmp_path: Path) -> None:
     assert e2e.junit_path == "app/out/junit.xml"
     assert e2e.example_test == "app/tests/smoke.test.ts"
     assert report.profile.environments["dev"].url == "http://localhost:5200"
+    assert report.sources == {"dev_url": "app/vite.config.ts:1", "e2e": "app/playwright.config.mjs"}
+    text = init.render(report)
+    assert "dev_url: http://localhost:5200  (from app/vite.config.ts:1)" in text
+    assert "e2e: playwright  (from app/playwright.config.mjs)" in text
+
+
+def test_two_frontends_are_asked_not_picked(tmp_path: Path) -> None:
+    vite = json.dumps({"devDependencies": {"vite": "6"}})
+    _make(
+        tmp_path,
+        {
+            "react/package.json": vite,
+            "react/vite.config.ts": "export default {\n  server: { port: 5173 },\n};\n",
+            "admin/package.json": vite,
+            "admin/vite.config.ts": "\n\nexport default { server: { port: 5174 } };\n",
+        },
+    )
+    report = _run(tmp_path)
+
+    listing = (
+        "http://localhost:5174 (admin/vite.config.ts:3), "
+        "http://localhost:5173 (react/vite.config.ts:2)"
+    )
+    assert report.detected["dev_url"] == f"candidates {listing}"
+    assert "dev_url" not in report.sources
+    question = next(q for q in report.questions if "app to test" in q)
+    assert listing in question
+    assert "http://localhost:5174 is in the profile only as a placeholder" in question
+    assert report.profile.environments["dev"].url == "http://localhost:5174"
+    assert f"dev_url: candidates {listing}" in init.render(report)
+
+
+def test_same_database_variable_is_grouped(tmp_path: Path) -> None:
+    _make(
+        tmp_path,
+        {
+            "docker-compose.yml": (
+                "services:\n  api:\n    environment:\n"
+                "      DATABASE_URL: postgres://app@db/app\n"
+                "      PROVISION_DATABASE_URL: postgres://admin@db/postgres\n"
+            ),
+            "node/.env": (
+                "DATABASE_URL=postgres://app@localhost/app\n"
+                "PROVISION_DATABASE_URL=postgres://admin@localhost/postgres\n"
+            ),
+            "node/.env.local": "PROVISION_DATABASE_URL=postgres://admin@127.0.0.1/postgres\n",
+        },
+    )
+    report = _run(tmp_path)
+
+    assert report.profile.database == {}
+    assert report.detected["database"] == (
+        "DATABASE_URL (postgres; docker-compose.yml:4, node/.env:1), "
+        "PROVISION_DATABASE_URL (postgres; docker-compose.yml:5, node/.env.local:1, node/.env:2)"
+    )
+    question = next(q for q in report.questions if "LOCAL database" in q)
+    assert question.count("DATABASE_URL from") == 2
+    assert "; PROVISION_DATABASE_URL from docker-compose.yml:5, node/.env.local:1, node/.env:2" in (
+        question
+    )
 
 
 @pytest.mark.parametrize(

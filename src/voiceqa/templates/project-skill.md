@@ -12,6 +12,7 @@ special about this project.
 
 - `.voiceqa/profile.toml`: the environments (URL, `database` local, ask or none, `writes` allow,
   test-accounts or observe), the local database, the e2e command and the bug sinks.
+  `voiceqa init` never writes a database on its own: the user names the local one.
 - `.voiceqa/catalog/fields/`: field maps from screen to API to database.
 - `.voiceqa/catalog/rules/`: this app's rules; proposed until the user accepts each by id.
 - `.voiceqa/known-answers/`: signed-off cases, the only proof a calculation is correct.
@@ -21,8 +22,9 @@ special about this project.
 ## Environments
 
 The names and URLs are in `.voiceqa/profile.toml`; `voiceqa init` writes `dev` for the local app.
-A deployed environment stays `writes = "observe"` with `database = "ask"`: ask the user which
-database on every run, and never loosen it.
+A deployed environment stays `writes = "observe"` with `database = "none"`, and never loosens.
+Only a local database is read (loopback, unix socket or sqlite file), and only the one the user
+named as this project's local database.
 
 ## How to start
 
