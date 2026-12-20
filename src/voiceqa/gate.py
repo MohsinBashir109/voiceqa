@@ -22,9 +22,13 @@ NO_COMPANION = "needs your confirmation, and the companion that asks you is not 
 # Adapted from Freefall (MIT), src/freefall/decide/local.py: RISKY and BACKS_OUT.
 # Word forms are spelled out so "postcard", "payload" or "Deleted items" never match, and
 # ordinary submits (save, submit, sign in) are left out: on `writes = "allow"` they go through.
+# "Payment" alone is a noun ("Payment Demo Clinic", a Payments tab); it is risky after a verb.
 RISKY = re.compile(
     r"\b(?:delet(?:e|es|ing|ions?)|remov(?:e|es|ing|al)|eras(?:e|es|ing|ure)|"
-    r"(?:re)?send(?:s|ing)?|pay(?:s|ing)?|payments?|purchas(?:e|es|ing)|buy(?:s|ing)?|checkout|"
+    r"(?:re)?send(?:s|ing)?|pay(?:s|ing)?|"
+    r"(?:make|submit|confirm|complete|process|authori[sz]e|approve)\s+"
+    r"(?:(?:a|the|this|your|my)\s+)?payments?|"
+    r"purchas(?:e|es|ing)|buy(?:s|ing)?|checkout|"
     r"plac(?:e|es|ing)\s+(?:an?\s+|the\s+|your\s+)?orders?|order\s+now|transfer(?:s|ring)?|"
     r"(?:chang(?:e|es|ing)|reset(?:s|ting)?|updat(?:e|es|ing)|set(?:s|ting)?|rotat(?:e|es|ing)|"
     r"revok(?:e|es|ing))\s+(?:(?:my|your|the)\s+)?(?:password|passcode|passphrase|credential|"

@@ -29,6 +29,7 @@ CHECK = "known"
 KNOWN_DIR = Path(".voiceqa") / "known-answers"
 SNAPSHOTS_DIR = KNOWN_DIR / "snapshots"
 OBSERVE_ONLY = "needs writes; this environment is observe-only"
+_PAYMENTS = re.compile(r"\bpayments?\b", re.I)
 
 # fetch(method, url, JSON body or None) -> (HTTP status, parsed JSON body)
 Fetch = Callable[[str, str, Any], Awaitable[tuple[int, Any]]]
@@ -202,7 +203,10 @@ def _risky(method: str, path: str) -> bool:
     if method.upper() in SAFE_METHODS:
         return False
     words = re.sub(r"[/_.\-]+", " ", urlsplit(path).path)
-    return method.upper() == "DELETE" or risky_word(Target(path, words)) is not None
+    # The method is the verb here: a write to a payments endpoint pays.
+    if method.upper() == "DELETE" or _PAYMENTS.search(words):
+        return True
+    return risky_word(Target(path, words)) is not None
 
 
 async def run_case(
