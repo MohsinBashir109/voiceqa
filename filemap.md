@@ -19,11 +19,12 @@ src/voiceqa/cli.py — Typer app: --version, doctor (stub), mcp
 src/voiceqa/mcp_server.py — FastMCP server "voiceqa": build() factory and stdio run(); ping tool
 src/voiceqa/chrome.py — launch Chrome for Testing on ~/.voiceqa/browser-profile, find it again, loopback only
 src/voiceqa/capture.py — Recorder: CDP attach; calls, console, page errors, screenshots; steps and time windows
-src/voiceqa/redact.py — secret redaction for headers, URLs, JSON bodies and free text
+src/voiceqa/redact.py — secret redaction for headers, URLs, JSON bodies and free text; the run's remembered credential values in any encoding
 scripts/spike_capture.py — task 3 spike: record while a person clicks, write OUT_DIR/summary.json on Ctrl+C
 tests/test_cli.py — CLI tests via CliRunner: --version, doctor, mcp wiring
 tests/test_mcp_server.py — ping via FastMCP instance; `voiceqa mcp` over stdio with the SDK client
-tests/test_redact.py — secret key names, headers, URLs, JSON and text redaction
+tests/conftest.py — forgets remembered secrets after every test
+tests/test_redact.py — secret key names, headers, URLs, JSON and text redaction; remembered values in every encoding
 tests/test_chrome.py — loopback guard, port-file discovery, launch failures (no real browser)
 tests/test_capture.py — step grouping, time windows, summary, recorder handlers with fakes (no browser)
 tests/test_capture_live.py — live: headless Chrome for Testing on a local page, clicks recorded end to end
@@ -35,6 +36,8 @@ src/voiceqa/doctor.py — environment checks with fixes; run_checks() for the CL
 tests/test_doctor.py — doctor checks with fakes; CLI exit codes and --json
 src/voiceqa/profile.py — .voiceqa/profile.toml models (strict), load with key-path errors, dump; refuses URLs with passwords; [credentials] names and project file
 src/voiceqa/credentials.py — e2e credentials: environment, then Keychain (voiceqa:<project>), then the project file (this or the main checkout, read in place, .py never run); values in memory only; keychain_get/keychain_set (value on stdin)
+src/voiceqa/credentials_page.py — one-time page on 127.0.0.1 (token path, Host/Origin checks, one submit, timeout) in the default browser for missing credentials; optional Keychain save
+tests/test_credentials_page.py — token 404s, Host/Origin refusals, no value in any page or log, one submit then gone, timeout, Keychain by name; live: real Chrome submits
 tests/test_credentials.py — lookup order, file kinds, .py never imported, main-checkout lookup via git worktree, values hidden, Keychain argv and quoting
 src/voiceqa/init.py — voiceqa init: detect stack, e2e, dev URL, each with its source file:line; database candidates only as a question; write .voiceqa/ and the project skill (.mcp.json only with --mcp)
 src/voiceqa/templates/project-skill.md — template for the project's .claude/skills/voiceqa/SKILL.md
@@ -45,8 +48,8 @@ tests/test_driver.py — driver result shaping, refs, URL refusal, waits with fa
 tests/test_driver_live.py — live: driver drives a local form end to end, calls attributed to steps
 docs/spike-chrome.md — task 3 findings: why Chrome for Testing, capture details, limits
 docs/freefall-study.md — how Freefall is built and what voiceqa adopts with Claude as the brain
-src/voiceqa/store.py — run folders (.voiceqa/runs/<id>/) and the SQLite index; redacted writes, symlink refusal, prune
-tests/test_store.py — run folder layout, planted-secret scan, index, prune, symlink refusal
+src/voiceqa/store.py — run folders (.voiceqa/runs/<id>/) and the SQLite index; redacted writes, remembered values masked again at end, symlink refusal, prune
+tests/test_store.py — run folder layout, planted-secret scans (folder, index, runs show), index, prune, symlink refusal
 src/voiceqa/db.py — the only app-database connection: single-read parser, read-only transactions, loopback allow-list, limits, redacted errors
 tests/test_db.py — SQLite reads; writes refused by parser and database; hosts, schema, limits; live Postgres if VOICEQA_TEST_PG_URL
 src/voiceqa/e2e/results.py — E2E result models; JUnit XML and pass/fail line adapters; scrub, artifact paths

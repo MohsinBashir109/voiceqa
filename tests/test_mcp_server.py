@@ -40,6 +40,7 @@ RUN_TOOLS = {
     "db_query",
     "run_e2e",
     "report_bug",
+    "credentials_request",
     "doctor",
 }
 

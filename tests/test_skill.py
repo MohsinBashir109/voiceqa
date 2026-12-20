@@ -12,7 +12,9 @@ import pytest
 from voiceqa.mcp_server import build
 
 PLUGIN_SKILL = Path(__file__).parent.parent / "plugin" / "skills" / "voiceqa" / "SKILL.md"
-TOOL_LIKE = re.compile(r"\b(browser_\w+|run_\w+|check_\w+|db_query|report_bug|doctor|ping)\b")
+TOOL_LIKE = re.compile(
+    r"\b(browser_\w+|run_\w+|check_\w+|db_query|report_bug|credentials_request|doctor|ping)\b"
+)
 FENCE = re.compile(r"^[ \t]*```.*?^[ \t]*```", re.MULTILINE | re.DOTALL)
 
 

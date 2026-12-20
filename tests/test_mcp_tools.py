@@ -6,16 +6,17 @@ import sqlite3
 import subprocess
 import sys
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
-from voiceqa import credentials, doctor, mcp_server
+from voiceqa import credentials, credentials_page, doctor, mcp_server, redact
 from voiceqa.capture import Captured, NetworkCall, Screenshot, Step
 from voiceqa.checks import Finding
+from voiceqa.credentials_page import Submitted
 from voiceqa.driver import Driver, DriverError
 from voiceqa.gate import Policy
 from voiceqa.mcp_server import build
@@ -690,7 +691,7 @@ async def test_run_e2e_asks_for_missing_credentials_and_never_returns_values(
         "sources": {"SHOP_E2E_PW": "missing"},
         "missing": ["SHOP_E2E_PW"],
     }
-    assert "never ask for the value in chat" in missing["fix"]
+    assert "never ask for values in chat" in missing["fix"]
 
     monkeypatch.setenv("SHOP_E2E_PW", "hunter2-value")
     ran = await project.call("run_e2e", project=str(project.root))
@@ -698,6 +699,107 @@ async def test_run_e2e_asks_for_missing_credentials_and_never_returns_values(
     assert ran["output_tail"].splitlines()[0] == "set"
     assert ran["credentials"]["sources"] == {"SHOP_E2E_PW": "env"}
     assert "hunter2" not in json.dumps([missing, ran])
+
+
+TYPED = "typed-on-page-value"
+
+
+@pytest.fixture
+def needs_password(project: Project, monkeypatch: pytest.MonkeyPatch) -> Iterator[list[Any]]:
+    monkeypatch.setattr(credentials, "keychain_get", lambda service, account: None)
+    monkeypatch.delenv("SHOP_E2E_PW", raising=False)
+    monkeypatch.setenv("SHOP_E2E_USER", "env-user-value")
+    profile = project.root / ".voiceqa/profile.toml"
+    profile.write_text(
+        profile.read_text() + '\n[credentials]\nenv = ["SHOP_E2E_USER", "SHOP_E2E_PW"]\n'
+    )
+    asked: list[Any] = []
+    yield asked
+    redact.forget_secrets()
+
+
+def page_answers(
+    monkeypatch: pytest.MonkeyPatch, asked: list[Any], answer: Submitted | None
+) -> None:
+    def ask(found: credentials.Resolved) -> Submitted | None:
+        asked.append(found)
+        return answer
+
+    monkeypatch.setattr(credentials_page, "ask", ask)
+
+
+async def test_credentials_request_keeps_page_values_for_the_run_only(
+    project: Project, needs_password: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page_answers(
+        monkeypatch, needs_password, Submitted({"SHOP_E2E_PW": TYPED}, ["SHOP_E2E_PW"], [])
+    )
+    started = await project.start()
+    assert started["needs_input"] == "credentials"
+    assert started["credentials"]["missing"] == ["SHOP_E2E_PW"]
+    assert "credentials_request()" in started["fix"]
+    assert "never ask for values in chat" in started["fix"]
+    # Values resolve() found are remembered from run_start on.
+    assert redact.redact_text("as env-user-value") == f"as {redact.REDACTED}"
+
+    got = await project.call("credentials_request")
+    assert got == {
+        "ok": True,
+        "credentials": {
+            "names": ["SHOP_E2E_USER", "SHOP_E2E_PW"],
+            "sources": {"SHOP_E2E_USER": "env", "SHOP_E2E_PW": "page"},
+            "missing": [],
+        },
+        "saved_to_keychain": ["SHOP_E2E_PW"],
+    }
+    assert needs_password[0].missing == ["SHOP_E2E_PW"]
+
+    opened = await project.call("browser_open", url=f"{ORIGIN}/#/login?hint={TYPED}")
+    assert TYPED not in json.dumps(opened)
+    assert redact.REDACTED in opened["url"]
+
+    ran = await project.call("run_e2e")
+    assert ran["ok"] is True
+    assert ran["credentials"]["sources"]["SHOP_E2E_PW"] == "page"
+    again = await project.call("credentials_request")
+    assert again["ok"] is True
+    assert len(needs_password) == 1
+
+    await project.call("run_end", outcome="passed", summary="done")
+    assert redact.redact_text(TYPED) == TYPED
+    after = await project.call("run_e2e", project=str(project.root))
+    assert after["needs_input"] == "credentials"
+
+
+async def test_credentials_request_timeout_asks_to_try_again(
+    project: Project, needs_password: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page_answers(monkeypatch, needs_password, None)
+    got = await project.call("credentials_request", project=str(project.root))
+    assert got["ok"] is False
+    assert got["fix"] == "Ask the user to fill the page, then call credentials_request again"
+    assert got["credentials"]["missing"] == ["SHOP_E2E_PW"]
+    missing = await project.call("run_e2e", project=str(project.root))
+    assert missing["needs_input"] == "credentials"
+
+
+async def test_credentials_request_with_nothing_missing_opens_no_page(
+    project: Project, needs_password: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page_answers(monkeypatch, needs_password, None)
+    monkeypatch.setenv("SHOP_E2E_PW", "env-pw-value")
+    got = await project.call("credentials_request", project=str(project.root))
+    assert got["ok"] is True
+    assert got["credentials"]["missing"] == []
+    assert got["saved_to_keychain"] == []
+    assert needs_password == []
+    assert "env-pw-value" not in json.dumps(got)
+
+
+async def test_credentials_request_without_a_credentials_section(project: Project) -> None:
+    got = await project.call("credentials_request", project=str(project.root))
+    assert got["ok"] is False
+    assert "no [credentials] section" in got["error"]
 
 
 async def test_report_bug_writes_markdown_and_posts_only_after_allow(

@@ -77,6 +77,7 @@ Always:
      (no `signed_by`, no `signed_at`), with `source` naming where the values come from (a spec,
      a doc, a test fixture). Never the app's own output presented as the answer.
 8. `run_e2e()` once as the baseline. Report totals and the failures that were already there.
+   On `needs_input: "credentials"`, do as in Watch, then `run_e2e()` again.
 9. Tell the user in at most 4 lines: what was written, which rules and snapshots wait for their
    sign-off (by id), and how to start: `/voiceqa watch`.
 
@@ -89,6 +90,8 @@ Always:
    - Result `needs_input: "database"`: ask the user its `question` (local or none) and wait.
      Then `run_start(goal="...", environment="dev", plan=["..."], database="none")` with their
      answer. Never choose for them; ask on every run.
+   - Result `needs_input: "credentials"`: call `credentials_request()` and tell the user a page
+     opened in their own browser to fill in. Never ask for the values in chat.
    - First run on a deployed environment, or the user is unsure: add `dry_run=True` (it
      highlights and says what it would do, acting on nothing).
    - Say one line: run id, environment, writes, database.

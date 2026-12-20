@@ -6,6 +6,7 @@ dict. A tool never raises: a problem comes back as `{ok: false, error, fix}`.
 
 import asyncio
 import functools
+import inspect
 import json
 import re
 import shlex
@@ -14,13 +15,13 @@ from collections import Counter
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, ParamSpec
+from typing import TYPE_CHECKING, Any, Literal, ParamSpec, TypeVar, cast
 from urllib.parse import urljoin
 
 from mcp.server.fastmcp import FastMCP
 from pydantic import ValidationError
 
-from voiceqa import __version__, credentials, doctor, e2e
+from voiceqa import __version__, credentials, credentials_page, doctor, e2e
 from voiceqa.bugs import BugError, BugReport, file_report, write_markdown
 from voiceqa.checks import Finding, apimode, consistency, known, record, rules
 from voiceqa.checks.apimode import PathError, load_api, walk_pages
@@ -32,7 +33,7 @@ from voiceqa.db import DatabaseError, QueryRefused, ReadOnlyDatabase
 from voiceqa.e2e import E2EError
 from voiceqa.gate import GateError, Policy, Writes, origin
 from voiceqa.profile import Profile, ProfileError, load
-from voiceqa.redact import redact_json, redact_text, redact_url
+from voiceqa.redact import forget_secrets, redact_json, redact_text, redact_url, remember_secrets
 from voiceqa.store import Outcome, Run, RunStore, StoreError
 
 if TYPE_CHECKING:
@@ -49,6 +50,9 @@ MAX_ERROR_CHARS = 1000
 MAX_OUTPUT_CHARS = 2000
 MAX_LISTED = 20
 GENERIC_FIX = "If it is about the browser, the database or the e2e setup, call doctor."
+CREDENTIALS_FIX = (
+    "Call credentials_request(); the user fills a local page; never ask for values in chat."
+)
 _DATABASES: dict[str, tuple[DatabaseChoice, ...]] = {
     "local": ("local", "none"),
     "none": ("none",),
@@ -70,6 +74,7 @@ _FIXES: tuple[tuple[type[Exception], str], ...] = (
 )
 
 P = ParamSpec("P")
+F = TypeVar("F", bound=Callable[..., Any])
 
 
 class Refused(Exception):
@@ -104,6 +109,41 @@ def _safe(work: Callable[P, Awaitable[dict[str, Any]]]) -> Callable[P, Awaitable
             return _failure(e)
 
     return tool
+
+
+def _shown(result: dict[str, Any]) -> dict[str, Any]:
+    # Top-level keys are the tool's own field names, never data, so only their values are redacted.
+    return {key: redact_json(value) for key, value in result.items()}
+
+
+def _redacted(work: F) -> F:
+    """Redact every tool result, so a remembered credential value never reaches Claude."""
+    if inspect.iscoroutinefunction(work):
+
+        @functools.wraps(work)
+        async def tool(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            return _shown(await work(*args, **kwargs))
+
+        return cast(F, tool)
+
+    @functools.wraps(work)
+    def sync_tool(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return _shown(work(*args, **kwargs))
+
+    return cast(F, sync_tool)
+
+
+def _with_typed(found: credentials.Resolved, typed: dict[str, str]) -> credentials.Resolved:
+    """Fill only the names resolve() missed with what the user typed on the credentials page."""
+    filled = [name for name in found.missing if name in typed]
+    if not filled:
+        return found
+    return replace(
+        found,
+        sources=found.sources | dict.fromkeys(filled, "page"),
+        missing=[name for name in found.missing if name not in typed],
+        values=found.values | {name: typed[name] for name in filled},
+    )
 
 
 def _default_driver() -> "Driver":
@@ -311,7 +351,10 @@ class Session:
         self._make_driver = make_driver
         self._driver: Driver | None = None
         self._lifecycle = asyncio.Lock()
+        self._asking = asyncio.Lock()
         self.open: _OpenRun | None = None
+        # Values the user typed on the credentials page, for one project until run_end.
+        self._typed: tuple[Path, dict[str, str]] | None = None
 
     def driver(self) -> "Driver":
         # Created on first use, so `ping` and startup work without Playwright or a browser.
@@ -330,6 +373,15 @@ class Session:
         if project is None and self.open is not None:
             return self.open.project
         return _project(project)
+
+    async def _credentials(self, root: Path, profile: Profile) -> credentials.Resolved | None:
+        if profile.credentials is None:
+            return None
+        found = await asyncio.to_thread(
+            credentials.resolve, profile.credentials, root, profile.project.name
+        )
+        typed = self._typed[1] if self._typed and self._typed[0] == root else {}
+        return _with_typed(found, typed)
 
     def _record_step(self, step: "Step", captured: "Captured", result: dict[str, Any]) -> None:
         current = self.open
@@ -407,6 +459,7 @@ class Session:
                     "fix": "Ask the user, then call run_start again with database set to their "
                     "answer. Never choose for them.",
                 }
+            found = await self._credentials(root, profile)
             driver = self.driver()
             db = await self._open_database(profile, root, environment, choice)
             run = RunStore(root).start(goal, environment)
@@ -416,7 +469,7 @@ class Session:
             driver.use_policy(policy)
             steps = plan or [goal]
             shown = await driver.run_plan(steps)
-        return {
+        result: dict[str, Any] = {
             "ok": True,
             "run_id": run.id,
             "folder": str(run.path),
@@ -428,6 +481,13 @@ class Session:
             "database": choice,
             "plan": shown.get("plan", steps),
         }
+        if found is not None:
+            remember_secrets(found.values.values())
+            result["credentials"] = found.public()
+            if found.missing:
+                result["needs_input"] = "credentials"
+                result["fix"] = CREDENTIALS_FIX
+        return result
 
     async def _open_database(
         self, profile: Profile, root: Path, environment: str, choice: DatabaseChoice
@@ -460,6 +520,8 @@ class Session:
                 info = current.run.end(outcome, summary)
             finally:
                 self.open = None
+                self._typed = None
+                forget_secrets()
                 if current.db is not None:
                     current.db.close()
                 if self._driver is not None:
@@ -687,19 +749,15 @@ class Session:
                 f"{root / doctor.PROFILE_FILE} has no [e2e] section",
                 "Add [e2e] with the command that runs the project's tests (voiceqa init finds it).",
             )
-        found = None
-        if profile.credentials is not None:
-            found = await asyncio.to_thread(
-                credentials.resolve, profile.credentials, root, profile.project.name
-            )
-            if found.missing:
-                return {
-                    "ok": False,
-                    "needs_input": "credentials",
-                    "error": f"missing credentials: {', '.join(found.missing)}",
-                    "credentials": found.public(),
-                    "fix": found.fix(),
-                }
+        found = await self._credentials(root, profile)
+        if found is not None and found.missing:
+            return {
+                "ok": False,
+                "needs_input": "credentials",
+                "error": f"missing credentials: {', '.join(found.missing)}",
+                "credentials": found.public(),
+                "fix": CREDENTIALS_FIX,
+            }
         result = await asyncio.to_thread(
             functools.partial(
                 e2e.run,
@@ -737,6 +795,42 @@ class Session:
         if found is not None:
             shown["credentials"] = found.public()
         return shown
+
+    async def credentials_request(self, project: str | None) -> dict[str, Any]:
+        root = self._project_for(project)
+        profile = _profile(root)
+        found = await self._credentials(root, profile)
+        if found is None:
+            raise Refused(
+                f"{root / doctor.PROFILE_FILE} has no [credentials] section",
+                "Nothing to ask: add [credentials] with env = [names] if the e2e run needs any.",
+            )
+        if not found.missing:
+            return {"ok": True, "credentials": found.public(), "saved_to_keychain": []}
+        async with self._asking:
+            try:
+                answer = await asyncio.to_thread(credentials_page.ask, found)
+            except credentials.CredentialsError as e:
+                raise Refused(str(e), found.fix()) from None
+        if answer is None:
+            return {
+                **_fail(
+                    "the credentials page timed out with nothing submitted",
+                    "Ask the user to fill the page, then call credentials_request again",
+                ),
+                "credentials": found.public(),
+            }
+        typed = self._typed[1] if self._typed and self._typed[0] == root else {}
+        self._typed = (root, typed | answer.values)
+        remember_secrets(answer.values.values())
+        result: dict[str, Any] = {
+            "ok": True,
+            "credentials": _with_typed(found, answer.values).public(),
+            "saved_to_keychain": answer.saved,
+        }
+        if answer.not_saved:
+            result["not_saved_to_keychain"] = answer.not_saved
+        return result
 
     async def report_bug(
         self,
@@ -842,12 +936,19 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
     session = Session(make_driver)
     driver = session.driver
 
-    @server.tool()
+    def tool(name: str | None = None) -> Callable[[F], F]:
+        def register(work: F) -> F:
+            server.tool(name=name)(_redacted(work))
+            return work
+
+        return register
+
+    @tool()
     def ping() -> dict[str, Any]:
         """Report that the voiceqa server is up, with its version."""
         return {"ok": True, "version": __version__}
 
-    @server.tool()
+    @tool()
     @_safe
     async def run_start(
         goal: str,
@@ -862,12 +963,13 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
 
         `environment` names one in .voiceqa/profile.toml; writes and dry_run may only make it
         stricter. If the result has `needs_input: "database"`, ask the user and call again with
-        database set to their answer (local or none); never choose for them. One run
+        database set to their answer (local or none); never choose for them. With
+        `needs_input: "credentials"` the run is started: call credentials_request. One run
         at a time; `project` defaults to the server's folder.
         """
         return await session.run_start(goal, environment, plan, writes, dry_run, database, project)
 
-    @server.tool()
+    @tool()
     @_safe
     async def run_end(outcome: Outcome, summary: str) -> dict[str, Any]:
         """End the open run: writes report.md and network.har, keeps the last 30 runs.
@@ -877,12 +979,12 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
         """
         return await session.run_end(outcome, summary)
 
-    @server.tool()
+    @tool()
     async def browser_open(url: str) -> dict[str, Any]:
         """Open an http(s) URL in the test browser's current tab. Old refs become stale."""
         return await driver().open(url)
 
-    @server.tool()
+    @tool()
     async def browser_snapshot() -> dict[str, Any]:
         """Read the current tab as an accessibility outline with element refs like e12.
 
@@ -891,7 +993,7 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
         """
         return await driver().snapshot()
 
-    @server.tool()
+    @tool()
     async def browser_click(
         ref: str | None = None,
         role: str | None = None,
@@ -913,7 +1015,7 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
         """
         return await driver().click(ref, role=role, name=name, dry_run=dry_run, writes=writes)
 
-    @server.tool()
+    @tool()
     async def browser_type(
         ref: str,
         text: str,
@@ -927,33 +1029,33 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
         """
         return await driver().type(ref, text, submit=submit, dry_run=dry_run, writes=writes)
 
-    @server.tool()
+    @tool()
     async def browser_select(
         ref: str, option: str, dry_run: bool = False, writes: Writes | None = None
     ) -> dict[str, Any]:
         """Choose an option, by value or label, in a native select element by ref (gated)."""
         return await driver().select(ref, option, dry_run=dry_run, writes=writes)
 
-    @server.tool()
+    @tool()
     async def browser_press(
         key: str, dry_run: bool = False, writes: Writes | None = None
     ) -> dict[str, Any]:
         """Press a key on the focused element, such as Enter, Escape, Tab or Control+A (gated)."""
         return await driver().press(key, dry_run=dry_run, writes=writes)
 
-    @server.tool()
+    @tool()
     async def browser_wait(
         text: str | None = None, network_idle: bool = False, timeout: float = 10.0
     ) -> dict[str, Any]:
         """Wait for visible text, for the network to go quiet, or, with neither, timeout seconds."""
         return await driver().wait_for(text, network_idle=network_idle, timeout=timeout)
 
-    @server.tool()
+    @tool()
     async def browser_screenshot() -> dict[str, Any]:
         """Save a PNG of the current tab and return its path."""
         return await driver().screenshot()
 
-    @server.tool()
+    @tool()
     async def run_plan(steps: list[str]) -> dict[str, Any]:
         """Replace the plan shown as a checklist in the test browser, step 1 current.
 
@@ -963,12 +1065,12 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
         """
         return await driver().run_plan(steps)
 
-    @server.tool()
+    @tool()
     async def run_step(step: int) -> dict[str, Any]:
         """Mark plan step `step` (counted from 1) as the current one; earlier steps show done."""
         return await driver().run_step(step)
 
-    @server.tool()
+    @tool()
     async def browser_resume() -> dict[str, Any]:
         """Continue after the user took over (`paused: true`), only once they said to continue.
 
@@ -976,12 +1078,12 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
         """
         return await driver().resume()
 
-    @server.tool()
+    @tool()
     def run_summary() -> dict[str, Any]:
         """Every step so far with the calls, console messages and errors that began in it."""
         return driver().summary()
 
-    @server.tool()
+    @tool()
     @_safe
     async def check_consistency(screen: str | None = None) -> dict[str, Any]:
         """After a step, check that the screen, the API and the database show the same values.
@@ -992,7 +1094,7 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
         """
         return await session.check_consistency(screen)
 
-    @server.tool()
+    @tool()
     @_safe
     async def check_api(
         request: str | None = None,
@@ -1013,7 +1115,7 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
             request, paginate, page_param, shown, totals, items, id_field
         )
 
-    @server.tool()
+    @tool()
     @_safe
     async def check_rules() -> dict[str, Any]:
         """Check the project's accepted rules and the generic ones over every call in the run.
@@ -1023,7 +1125,7 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
         """
         return await session.check_rules()
 
-    @server.tool()
+    @tool()
     @_safe
     async def check_ui(
         start_url: str | None = None, widths: list[int] | None = None
@@ -1036,7 +1138,7 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
         """
         return await session.check_ui(start_url, widths)
 
-    @server.tool()
+    @tool()
     @_safe
     async def check_known(case_id: str | None = None, dry_run: bool = False) -> dict[str, Any]:
         """Run the signed-off known-answer cases (one or all) with the test browser's session.
@@ -1046,7 +1148,7 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
         """
         return await session.check_known(case_id, dry_run)
 
-    @server.tool()
+    @tool()
     @_safe
     async def db_query(sql: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         """Read the run's database: one SELECT in a read-only transaction, :name params.
@@ -1056,18 +1158,29 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
         """
         return await session.db_query(sql, params)
 
-    @server.tool()
+    @tool()
     @_safe
     async def run_e2e(test: str | None = None, project: str | None = None) -> dict[str, Any]:
         """Run the project's own e2e suite, or one test, with the profile's command.
 
         Returns totals, failures with their messages, artifact paths and, when it fails, the end
-        of its output. It can take minutes. With needs_input "credentials", relay the fix to the
-        user and never ask for the value in chat.
+        of its output. It can take minutes. With needs_input "credentials", call
+        credentials_request and never ask for the value in chat.
         """
         return await session.run_e2e(test, project)
 
-    @server.tool()
+    @tool()
+    @_safe
+    async def credentials_request(project: str | None = None) -> dict[str, Any]:
+        """Ask the user for missing e2e credentials on a one-time page in their own browser.
+
+        Call it on `needs_input: "credentials"`, then tell the user a page opened to fill. It waits
+        until they submit (up to 5 minutes). Returns names and sources only, never a value; the
+        values stay in memory for this run. Never ask for a value in chat.
+        """
+        return await session.credentials_request(project)
+
+    @tool()
     @_safe
     async def report_bug(
         title: str,
@@ -1089,7 +1202,7 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
             title, summary, steps, expected, actual, evidence, sink, post, project
         )
 
-    @server.tool(name="doctor")
+    @tool(name="doctor")
     @_safe
     async def doctor_tool(project: str | None = None) -> dict[str, Any]:
         """Check the setup: Python, the test browser, database drivers, profile, database, e2e.
