@@ -197,7 +197,7 @@ min = 1
 
 
 async def test_the_skill_on_the_example_shop(
-    tmp_path: Path, browser: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, browser: Path, monkeypatch: pytest.MonkeyPatch, runs_dir: Path
 ) -> None:
     project = tmp_path / "shop"
     shutil.copytree(SHOP, project, ignore=shutil.ignore_patterns(*IGNORED))
@@ -220,6 +220,15 @@ async def test_the_skill_on_the_example_shop(
             await _bug_and_sign_off(project, call)
         finally:
             await drv.close()
+
+    # Runs live under VOICEQA_RUNS_DIR. The profile's old in-project junit_path is redirected
+    # there too, so nothing at all is written under .voiceqa/runs.
+    assert not (SHOP / ".voiceqa" / "runs").exists()
+    assert not (project / ".voiceqa" / "runs").exists()
+    runs = sorted((runs_dir / "shop").glob("*/index.html"))
+    assert len(runs) == 2
+    index = (runs_dir / "index.html").read_text()
+    assert all(f"shop/{page.parent.name}/index.html" in index for page in runs)
 
 
 async def _first_run(project: Path, url: str, db_path: Path, call: Any) -> None:
@@ -325,6 +334,7 @@ async def _watch(url: str, call: Any) -> None:
     ended = await call("run_end", outcome="passed", summary="Books listed, order 1 consistent.")
     assert ended["ok"], ended
     assert Path(ended["report"]).is_file()
+    assert Path(ended["page"]).is_file()
     assert "consistency" in ended["findings"]
     assert "known" in ended["findings"]
 

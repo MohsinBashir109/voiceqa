@@ -1,6 +1,7 @@
 """Environment checks for `voiceqa doctor`, each with a plain-language fix."""
 
 import importlib.util
+import os
 import shutil
 import sys
 import tomllib
@@ -9,13 +10,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from voiceqa import chrome, credentials, db
+from voiceqa import chrome, credentials, db, store
 from voiceqa.e2e import check_e2e
 from voiceqa.profile import ProfileError
 
 Status = Literal["ok", "warn", "fail"]
 
 PROFILE_FILE = Path(".voiceqa") / "profile.toml"
+ICLOUD_DESKTOP = Path("Library") / "Mobile Documents" / "com~apple~CloudDocs" / "Desktop"
 
 # Module to import, extra that provides it, what it is for.
 DRIVERS = (
@@ -123,6 +125,32 @@ def check_credentials(cwd: Path, keychain: credentials.Keychain | None = None) -
     return Check(name, "ok", f"{total} of {total} found ({shown})")
 
 
+def check_runs_folder(cwd: Path, home: Path | None = None) -> Check:
+    name = "Runs folder"
+    synced = (home or Path.home()) / ICLOUD_DESKTOP
+    if not os.environ.get(store.RUNS_ENV, "").strip() and synced.is_dir():
+        return Check(
+            name,
+            "warn",
+            "Desktop syncs to iCloud, so run evidence will upload there.",
+            "Turn off Desktop & Documents in iCloud if you do not want that.",
+        )
+    return Check(name, "ok", str(store.runs_root() / store.project_name(cwd)))
+
+
+def check_old_runs(cwd: Path) -> Check:
+    # Reported only: runs an older voiceqa kept in the project are never moved or deleted.
+    old = store.legacy_runs(cwd)
+    if not old:
+        return Check("Old runs", "ok", "none in the project")
+    return Check(
+        "Old runs",
+        "warn",
+        f"{len(old)} runs from an older voiceqa in {cwd / store.LEGACY_RUNS_DIR}",
+        f"New runs go to {store.runs_root()}; move or delete the old ones yourself if unneeded.",
+    )
+
+
 def run_checks(cwd: Path | None = None, browser_profile: Path = chrome.PROFILE_DIR) -> list[Check]:
     return [
         check_python(),
@@ -136,6 +164,8 @@ def run_checks(cwd: Path | None = None, browser_profile: Path = chrome.PROFILE_D
         *db.check_database(cwd or Path.cwd()),
         check_e2e(cwd or Path.cwd()),
         check_credentials(cwd or Path.cwd()),
+        check_runs_folder(cwd or Path.cwd()),
+        check_old_runs(cwd or Path.cwd()),
     ]
 
 

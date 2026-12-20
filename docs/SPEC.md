@@ -55,6 +55,7 @@ src/voiceqa/
   gate.py           allow, needs_confirmation or deny for every driver action; writes per environment
   companion/        script and styles injected into the test browser (status, plan, Stop, confirm)
   store.py          run folders and the SQLite index
+  viewer.py         static HTML pages for the runs: index.html and one page per run
   db.py             read-only, guarded SQL access
   checks/
     consistency.py  API <-> screen <-> database comparison with a field map
@@ -86,7 +87,6 @@ Rules:
 .voiceqa/catalog/          screens, field maps, SQL for API responses, rules (proposed/accepted)
 .voiceqa/known-answers/    signed-off cases: data in, expected results out, source, signed by
 .voiceqa/flows/            saved flows, replayed without a model (task 26)
-.voiceqa/runs/             evidence (gitignored)
 .mcp.json                  only with `voiceqa init --mcp`, for teams without the plugin
 .claude/skills/voiceqa/    thin project skill: loads the plugin skill, adds project rules
 ```
@@ -113,10 +113,11 @@ url_env = "DATABASE_URL"       # or read from the project's .env
 schema = "public"
 
 [e2e]
-command = "npx playwright test"
+command = "PLAYWRIGHT_JUNIT_OUTPUT_NAME={output} npx playwright test --reporter=list,junit"
 tests_dir = "e2e"
 results = "junit"              # junit | command
-junit_path = "test-results/junit.xml"
+# {output} is the JUnit file voiceqa names: in the open run's folder, else a temporary file.
+# A project's own file works too: junit_path = "test-results/junit.xml" (a glob is fine).
 example_test = "e2e/cart.spec.ts"
 # results = "command" reads exit code plus pass_pattern / fail_pattern lines instead
 
@@ -174,8 +175,9 @@ what changed. Continue from Claude Code.", End run. Popover surface, 0.5px borde
   in place: never asked for in chat, never copied, kept in memory only and masked in run output.
 - Missing credentials are typed by the user on a one-time page (127.0.0.1, random port, token
   in the path, one submit, then shut down) in their default browser, never the test browser.
-- Secrets are redacted before anything is stored or logged. Evidence folders are gitignored;
-  keep the last 30 runs or 2 GB.
+- Secrets are redacted before anything is stored or logged. Evidence never goes into the
+  project: it is kept in `~/Desktop/voiceqa-runs/<project>/<run-id>/` (`VOICEQA_RUNS_DIR`
+  overrides the root) with a static HTML viewer at `index.html`; keep the last 30 runs or 2 GB.
 - Dashboard and any HTTP server bind to 127.0.0.1 with a token.
 
 ## Key flows

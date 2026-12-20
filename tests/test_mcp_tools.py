@@ -296,9 +296,10 @@ async def test_without_a_profile_every_tool_points_to_init(tmp_path: Path) -> No
     assert "is not a folder" in missing["error"]
 
 
-async def test_a_run_starts_records_steps_and_ends(project: Project) -> None:
+async def test_a_run_starts_records_steps_and_ends(project: Project, runs_dir: Path) -> None:
     started = await project.start(plan=["Open the books", "Check them"], writes="observe")
     folder = Path(started["folder"])
+    assert folder.parent.parent == runs_dir.resolve()
     assert started["database"] == "local"
     assert started["writes"] == "observe"
     assert started["plan"] == ["Open the books", "Check them"]
@@ -321,9 +322,17 @@ async def test_a_run_starts_records_steps_and_ends(project: Project) -> None:
     [step] = list((folder / "steps").iterdir())
     assert json.loads(step.read_text())["calls"][0]["api"] == "api/001-get-api-products.json"
 
+    summary = await project.call("run_summary")
+    assert summary["page"] == str(folder / "index.html")
     ended = await project.call("run_end", outcome="passed", summary="Books look right.")
     assert ended["ok"]
     assert ended["folder"] == str(folder)
+    assert ended["page"] == str(folder / "index.html")
+    assert ended["index"] == str(runs_dir.resolve() / "index.html")
+    assert (await project.call("run_summary"))["page"] == ended["page"]
+    assert "Books look right." in Path(ended["page"]).read_text()
+    assert folder.name in Path(ended["index"]).read_text()
+    assert not (project.root / ".voiceqa" / "runs").exists()
     assert ended["findings"] == "1 steps recorded; no checks were run."
     assert (folder / "report.md").is_file()
     assert project.fake.policy == Policy()  # the driver's own policy again
@@ -666,6 +675,28 @@ async def test_run_e2e_returns_totals_and_the_output_on_failure(project: Project
     assert "has no [e2e] section" in none["error"]
 
 
+async def test_run_e2e_keeps_its_junit_in_the_run_folder_never_the_project(
+    project: Project,
+) -> None:
+    fixture = Path(__file__).parent / "fixtures" / "e2e" / "junit-cypress-login.xml"
+    project.write("writer.py", f"import shutil, sys\nshutil.copy({str(fixture)!r}, sys.argv[1])\n")
+    project.write(
+        ".voiceqa/profile.toml",
+        f'[project]\nname = "shop"\n[environments.local]\nurl = "{ORIGIN}"\n'
+        f'[e2e]\ncommand = "{sys.executable} writer.py {{output}}"\nresults = "junit"\n',
+    )
+    before = sorted(p.relative_to(project.root) for p in project.root.rglob("*"))
+    alone = await project.call("run_e2e", project=str(project.root))
+    assert (alone["ok"], alone["totals"]["passed"]) == (True, 1)
+    started = await project.start()
+    for _ in range(2):
+        ran = await project.call("run_e2e")
+        assert ran["ok"], ran
+    folder = Path(started["folder"])
+    assert sorted(p.name for p in (folder / "e2e").iterdir()) == ["junit-001.xml", "junit-002.xml"]
+    assert sorted(p.relative_to(project.root) for p in project.root.rglob("*")) == before
+
+
 async def test_run_e2e_asks_for_missing_credentials_and_never_returns_values(
     project: Project, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -887,7 +918,6 @@ async def test_report_bug_without_a_browser_never_posts(
         },
     )
     assert result["ok"] is False  # there is no run to point at, and no browser to ask in
-    (project.root / ".voiceqa" / "runs").mkdir(parents=True)
     from voiceqa.store import RunStore
 
     RunStore(project.root).start("g", "local").end("failed")

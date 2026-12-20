@@ -17,7 +17,8 @@ special about this project.
 - `.voiceqa/catalog/rules/`: this app's rules; proposed until the user accepts each by id.
 - `.voiceqa/known-answers/`: signed-off cases, the only proof a calculation is correct.
   Unsigned snapshots wait in `.voiceqa/known-answers/snapshots/`.
-- `.voiceqa/bugs/`: bug reports. `.voiceqa/runs/`: evidence per run (not committed).
+- `.voiceqa/bugs/`: bug reports. Run evidence is kept outside the project, in
+  `~/Desktop/voiceqa-runs/` (or `VOICEQA_RUNS_DIR`).
 
 ## Environments
 

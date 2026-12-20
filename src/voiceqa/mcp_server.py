@@ -70,7 +70,7 @@ _FIXES: tuple[tuple[type[Exception], str], ...] = (
         "Fix the credentials file or the [credentials] section of .voiceqa/profile.toml.",
     ),
     (ValidationError, "Fix the arguments as described."),
-    (StoreError, "Check the project's .voiceqa/runs folder."),
+    (StoreError, "Check the runs folder (~/Desktop/voiceqa-runs, or $VOICEQA_RUNS_DIR)."),
 )
 
 P = ParamSpec("P")
@@ -353,6 +353,8 @@ class Session:
         self._lifecycle = asyncio.Lock()
         self._asking = asyncio.Lock()
         self.open: _OpenRun | None = None
+        # The open run, or the last one that ended: run_summary points at its page.
+        self.last_run: Run | None = None
         # Values the user typed on the credentials page, for one project until run_end.
         self._typed: tuple[Path, dict[str, str]] | None = None
 
@@ -466,6 +468,7 @@ class Session:
             self.open = _OpenRun(
                 root, profile, environment, env.url, policy, driver.policy, run, choice, db
             )
+            self.last_run = run
             driver.use_policy(policy)
             steps = plan or [goal]
             shown = await driver.run_plan(steps)
@@ -533,6 +536,8 @@ class Session:
             "outcome": info.outcome,
             "folder": str(info.path),
             "report": str(info.path / "report.md"),
+            "page": str(current.run.page),
+            "index": str(current.run.store.index_page),
             "findings": _paragraph(current),
         }
         if pruned:
@@ -758,6 +763,11 @@ class Session:
                 "credentials": found.public(),
                 "fix": CREDENTIALS_FIX,
             }
+        junit_file = None
+        if self.open is not None and self.open.project == root:
+            # Kept with the run's evidence; without a run, e2e.run uses a temporary file.
+            taken = len(list((self.open.run.path / "e2e").glob("junit-*.xml")))
+            junit_file = self.open.run.evidence_file(f"e2e/junit-{taken + 1:03d}.xml")
         result = await asyncio.to_thread(
             functools.partial(
                 e2e.run,
@@ -766,6 +776,7 @@ class Session:
                 test=test,
                 env=found.values if found else None,
                 pythonpath=found.pythonpath if found else (),
+                junit_file=junit_file,
             )
         )
         totals = result.totals
@@ -972,10 +983,11 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
     @tool()
     @_safe
     async def run_end(outcome: Outcome, summary: str) -> dict[str, Any]:
-        """End the open run: writes report.md and network.har, keeps the last 30 runs.
+        """End the open run: writes report.md, network.har and its HTML page; keeps the last 30.
 
         outcome: passed, failed, needs_input, unverified, stopped or error. Returns the run
-        folder and one paragraph of findings by check and status; tell the user.
+        folder, `page` (the run's HTML page), `index` (every run) and one paragraph of findings
+        by check and status; tell the user.
         """
         return await session.run_end(outcome, summary)
 
@@ -1080,8 +1092,15 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
 
     @tool()
     def run_summary() -> dict[str, Any]:
-        """Every step so far with the calls, console messages and errors that began in it."""
-        return driver().summary()
+        """Every step so far with the calls, console messages and errors that began in it.
+
+        `page` is the run's HTML page (written by run_end) and `index` lists every run.
+        """
+        summary = driver().summary()
+        run = session.last_run
+        if run is not None:
+            summary |= {"page": str(run.page), "index": str(run.store.index_page)}
+        return summary
 
     @tool()
     @_safe

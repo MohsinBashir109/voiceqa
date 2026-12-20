@@ -86,8 +86,14 @@ def test_run_checks_covers_every_check(tmp_path: Path, monkeypatch: pytest.Monke
     checks = doctor.run_checks(cwd=tmp_path, browser_profile=tmp_path / "no-browser")
     names = [c.name for c in checks]
     assert names[:5] == ["Python", "uv", "Playwright", "Chrome for Testing", "Test browser"]
-    assert names[-3:] == ["Project profile", "E2E command", "Credentials"]
-    assert len(checks) == 11
+    assert names[-5:] == [
+        "Project profile",
+        "E2E command",
+        "Credentials",
+        "Runs folder",
+        "Old runs",
+    ]
+    assert len(checks) == 13
 
 
 def test_credentials_counts_sources_and_names_missing_without_values(
@@ -146,3 +152,41 @@ def test_cli_json(monkeypatch: pytest.MonkeyPatch) -> None:
             {"name": "Py", "status": "fail", "detail": "old", "fix": "upgrade"},
         ],
     }
+
+
+def test_old_runs_in_the_project_are_reported_and_left_alone(tmp_path: Path) -> None:
+    assert doctor.check_old_runs(tmp_path) == Check("Old runs", "ok", "none in the project")
+    old = tmp_path / ".voiceqa" / "runs"
+    run = old / "20261201T101010000Z-abcdef"
+    (run / "steps").mkdir(parents=True)
+    (run / "run.json").write_text("{}")
+    (old / "20261202T101010000Z-123456").mkdir()
+    (old / "e2e-junit.xml").write_text("<testsuites/>")
+    before = sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*"))
+
+    found = doctor.check_old_runs(tmp_path)
+    assert found.status == "warn"
+    assert found.detail == f"2 runs from an older voiceqa in {old}"
+    assert "yourself" in found.fix
+    assert sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*")) == before
+
+
+def test_runs_folder_warns_when_the_desktop_syncs_to_icloud(
+    tmp_path: Path, runs_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    (home / doctor.ICLOUD_DESKTOP).mkdir(parents=True)
+    project = tmp_path / "shop"
+    project.mkdir()
+    # Set: the runs go where the user chose, so iCloud does not matter.
+    assert doctor.check_runs_folder(project, home) == Check(
+        "Runs folder", "ok", str(runs_dir / "shop")
+    )
+
+    monkeypatch.delenv("VOICEQA_RUNS_DIR")
+    synced = doctor.check_runs_folder(project, home)
+    assert synced.status == "warn"
+    assert synced.detail == "Desktop syncs to iCloud, so run evidence will upload there."
+    assert synced.fix == "Turn off Desktop & Documents in iCloud if you do not want that."
+    assert doctor.check_runs_folder(project, tmp_path / "other-home").status == "ok"
+    assert not (home / "Desktop").exists()

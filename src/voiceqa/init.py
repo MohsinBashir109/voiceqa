@@ -14,7 +14,8 @@ from typing import Any, Literal
 from voiceqa.profile import E2E, Environment, Profile, Project, dump
 
 MCP_ENTRY: dict[str, Any] = {"command": "voiceqa", "args": ["mcp"]}
-JUNIT_PATH = ".voiceqa/runs/e2e-junit.xml"
+# voiceqa puts the JUnit file outside the project (the run's folder) when it runs the command.
+JUNIT_OUTPUT = "{output}"
 
 _SKIP_DIRS = {"node_modules", "venv", "dist", "build", "__pycache__", "site-packages", "target"}
 _JS_STACK = {
@@ -35,7 +36,6 @@ _ENV_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_]\w*)\s*=\s*(.*)$")
 _COMPOSE_LINE = re.compile(r"^\s*-?\s*[\"']?([A-Za-z_]\w*)\s*[:=]\s*(.*)$")
 _PORT_FLAG = re.compile(r"(?:--port[= ]|-p\s+|PORT=)(\d{2,5})\b")
 
-_GITIGNORE = "runs/\n"
 _CATALOG_README = """# Catalog
 
 What voiceqa has learned about this app: its screens, the field maps from screen to API to
@@ -171,7 +171,6 @@ def run(
     skill = Template(files("voiceqa").joinpath("templates/project-skill.md").read_text("utf-8"))
     planned = {
         ".voiceqa/profile.toml": _PROFILE_HEADER + dump(profile),
-        ".voiceqa/.gitignore": _GITIGNORE,
         ".voiceqa/catalog/README.md": _CATALOG_README,
         ".voiceqa/known-answers/README.md": _KNOWN_ANSWERS_README,
         ".claude/skills/voiceqa/SKILL.md": skill.substitute(project=profile.project.name),
@@ -427,9 +426,10 @@ def _playwright(root: Path, d: _Dir) -> tuple[str, E2E, str] | None:
         command, junit_path = "npx playwright test", _rel(root, d.path / junit[1])
     else:
         # Leaves the project's own reporter config alone; adds junit for this run only.
-        output = os.path.relpath(root / JUNIT_PATH, d.path)
-        command = f"PLAYWRIGHT_JUNIT_OUTPUT_NAME={output} npx playwright test --reporter=list,junit"
-        junit_path = JUNIT_PATH
+        command = (
+            f"PLAYWRIGHT_JUNIT_OUTPUT_NAME={JUNIT_OUTPUT} npx playwright test --reporter=list,junit"
+        )
+        junit_path = None
     e2e = E2E(
         command=_cd(root, d) + command,
         tests_dir=_rel(root, tests),
@@ -462,12 +462,10 @@ def _pytest(root: Path, d: _Dir) -> tuple[str, E2E, str] | None:
         return None
     tests = _first_dir(d.path, "e2e", "tests/e2e", "tests")
     target = f" {_rel(d.path, tests)}" if tests else ""
-    output = os.path.relpath(root / JUNIT_PATH, d.path)
     e2e = E2E(
-        command=f"{_cd(root, d)}{_python(d.path)} -m pytest{target} --junitxml={output}",
+        command=f"{_cd(root, d)}{_python(d.path)} -m pytest{target} --junitxml={JUNIT_OUTPUT}",
         tests_dir=_rel(root, tests) if tests else None,
         results="junit",
-        junit_path=JUNIT_PATH,
         example_test=_example_test(root, tests) if tests else None,
     )
     return "pytest-playwright", e2e, _declared(root, d.path, "pytest-playwright")

@@ -7,6 +7,25 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Run viewer: `~/Desktop/voiceqa-runs/index.html` lists every project's runs, and each run has a
+  page with its steps, screenshots, checks, API calls, console and page errors and report.
+  Static HTML with inline CSS and no script; every captured value is escaped. `run_end` and
+  `run_summary` return `page` and `index`; `voiceqa runs show` prints the page.
+- Doctor: mentions runs an older version left in `.voiceqa/runs/` (never deletes them) and warns
+  when the Desktop syncs to iCloud.
+
+### Changed
+
+- Run evidence moves out of the project to `~/Desktop/voiceqa-runs/<project>/<run-id>/`, with an
+  index per project; `VOICEQA_RUNS_DIR` overrides the root. Nothing is written to
+  `.voiceqa/runs/` any more, and existing runs there are left as they are.
+- `voiceqa init` no longer writes `.voiceqa/.gitignore`. The e2e command it writes names its
+  JUnit file as `{output}`: voiceqa puts it in the open run's folder, or a temporary file it
+  removes after reading. Profiles that still name `.voiceqa/runs/e2e-junit.xml` are redirected the
+  same way.
+
 ## [0.1.0] - 2026-12-20
 
 First early release.

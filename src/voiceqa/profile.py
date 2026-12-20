@@ -106,8 +106,8 @@ class E2E(_Strict):
 
     @model_validator(mode="after")
     def _junit_needs_path(self) -> "E2E":
-        if self.results == "junit" and not self.junit_path:
-            raise ValueError('results = "junit" needs junit_path')
+        if self.results == "junit" and not self.junit_path and "{output}" not in self.command:
+            raise ValueError('results = "junit" needs junit_path, or {output} in the command')
         return self
 
 

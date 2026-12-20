@@ -358,3 +358,46 @@ def test_remembered_and_given_values_never_reach_the_result(tmp_path: Path) -> N
     assert f"test-results/{REDACTED}/shot.png" in result.artifacts
     # The project's own files are evidence it owns: voiceqa leaves them as written.
     assert PLANTED in junit.read_text()
+
+
+def _output_writer(root: Path, fixture: str, exit_code: int = 0) -> str:
+    """A fake runner that copies a JUnit fixture to the path it is given and prints that path."""
+    body = (
+        "import shutil, sys\n"
+        f"shutil.copy({str(FIXTURES / fixture)!r}, sys.argv[1])\n"
+        "print('wrote', sys.argv[1])\n"
+        f"sys.exit({exit_code})\n"
+    )
+    return _script(root, body, "writer.py")
+
+
+def test_output_is_a_temporary_file_removed_after_reading(tmp_path: Path) -> None:
+    command = _output_writer(tmp_path, "junit-cypress-login.xml") + " {output}"
+    result = run(tmp_path, E2E(command=command, results="junit"))
+    assert (result.adapter, result.ok, result.totals.passed) == ("junit", True, 1)
+    written = Path(result.output.split("wrote ", 1)[1].strip())
+    assert not written.is_relative_to(tmp_path)
+    assert not written.parent.exists()  # removed once read
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["writer.py"]
+
+
+def test_output_goes_to_the_file_voiceqa_names(tmp_path: Path) -> None:
+    project, target = tmp_path / "project", tmp_path / "run" / "e2e" / "junit-001.xml"
+    project.mkdir()
+    target.parent.mkdir(parents=True)
+    command = _output_writer(project, "junit-playwright.xml", 1) + " {output}"
+    result = run(project, E2E(command=command, results="junit"), junit_file=target)
+    assert result.totals.failures == 1
+    assert target.is_file()
+    assert sorted(p.name for p in project.iterdir()) == ["writer.py"]
+
+
+def test_the_old_in_project_junit_path_is_redirected_out_of_the_project(tmp_path: Path) -> None:
+    (tmp_path / "web").mkdir()
+    writer = _output_writer(tmp_path / "web", "junit-cypress-login.xml")
+    command = f"cd web && {writer} ../.voiceqa/runs/e2e-junit.xml"
+    e2e = E2E(command=command, results="junit", junit_path=".voiceqa/runs/e2e-junit.xml")
+    result = run(tmp_path, e2e, test="login")
+    assert (result.ok, result.totals.passed, result.error) == (True, 1, "")
+    assert ".voiceqa" not in result.output
+    assert not (tmp_path / ".voiceqa").exists()

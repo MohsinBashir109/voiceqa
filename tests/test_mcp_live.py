@@ -104,7 +104,9 @@ def _failed(result: dict[str, Any]) -> list[str]:
 
 
 @pytest.mark.parametrize("bug", ["", "calc"])
-async def test_a_spoken_flow_on_the_shop(tmp_path: Path, browser: Path, bug: str) -> None:
+async def test_a_spoken_flow_on_the_shop(
+    tmp_path: Path, browser: Path, bug: str, runs_dir: Path
+) -> None:
     db_path = tmp_path / "shop.db"
     with _shop(db_path, bug) as url:
         project = _project(tmp_path / "project", url, db_path)
@@ -181,3 +183,14 @@ async def test_a_spoken_flow_on_the_shop(tmp_path: Path, browser: Path, bug: str
     report = (folder / "report.md").read_text()
     assert f"Outcome: **{outcome}**" in report
     assert (folder / "network.har").is_file()
+
+    # The evidence is outside the project, and the viewer lists it.
+    assert not (project / ".voiceqa" / "runs").exists()
+    assert not (SHOP / ".voiceqa" / "runs").exists()
+    assert folder.parent == runs_dir.resolve() / "shop"
+    page = Path(ended["page"]).read_text()
+    assert "<h2>API calls</h2>" in page
+    assert '<img src="screenshots/' in page or not list((folder / "screenshots").glob("*.png"))
+    index = Path(ended["index"]).read_text()
+    assert f"shop/{folder.name}/index.html" in index
+    assert "Filter the books and buy one" in index

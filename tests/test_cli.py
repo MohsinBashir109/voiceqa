@@ -88,3 +88,15 @@ def test_known_sign_refuses_a_file_outside_snapshots(tmp_path: Path) -> None:
     result = runner.invoke(app, ["known", "sign", str(case), "--by", "Ana"])
     assert result.exit_code == 1
     assert "only a snapshot" in result.output
+
+
+def test_runs_show_prints_the_run_page(tmp_path: Path) -> None:
+    from voiceqa.store import RunStore
+
+    run = RunStore(tmp_path).start("goal", "dev")
+    unfinished = runner.invoke(app, ["runs", "show", run.id, "-C", str(tmp_path)])
+    assert "Page:" not in unfinished.output
+    run.end("passed")
+    shown = runner.invoke(app, ["runs", "show", run.id, "-C", str(tmp_path)])
+    assert shown.exit_code == 0
+    assert f"Folder: {run.path}\nPage: {run.page}\n" in shown.output

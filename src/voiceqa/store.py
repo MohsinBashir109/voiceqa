@@ -1,7 +1,8 @@
-"""Run folders under `<project>/.voiceqa/runs/` and the SQLite index beside them.
+"""Run folders under `~/Desktop/voiceqa-runs/<project>/`, each project's SQLite index, the viewer.
 
-A run folder is plain JSON, PNG, HAR and Markdown, so it can be read without voiceqa. Every value
-passes through `voiceqa.redact` before it is written.
+The root is `$VOICEQA_RUNS_DIR` when set; nothing is written inside the project. A run folder is
+plain JSON, PNG, HAR and Markdown, so it can be read without voiceqa, plus the HTML pages of
+`voiceqa.viewer`. Every value passes through `voiceqa.redact` before it is written.
 """
 
 import json
@@ -10,6 +11,7 @@ import re
 import secrets
 import shutil
 import sqlite3
+import tomllib
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager, suppress
 from dataclasses import asdict, astuple, dataclass, is_dataclass
@@ -18,7 +20,7 @@ from pathlib import Path
 from typing import Any, Literal, get_args
 from urllib.parse import parse_qsl
 
-from voiceqa import __version__
+from voiceqa import __version__, viewer
 from voiceqa.redact import (
     REDACTED,
     mask_known,
@@ -28,7 +30,10 @@ from voiceqa.redact import (
     redact_url,
 )
 
-RUNS_DIR = Path(".voiceqa") / "runs"
+RUNS_ENV = "VOICEQA_RUNS_DIR"
+# Where earlier versions kept runs inside the project; only the doctor still looks there.
+LEGACY_RUNS_DIR = Path(".voiceqa") / "runs"
+PROFILE_FILE = Path(".voiceqa") / "profile.toml"
 INDEX_NAME = "index.sqlite"
 KEEP_RUNS = 30
 MAX_BYTES = 2 * 1024**3
@@ -46,6 +51,7 @@ _RUN_ID = re.compile(r"^\d{8}T\d{9}Z-[0-9a-f]{6}$")
 _URL_IN_TEXT = re.compile(r"https?://[^\s\"'<>]+")
 _USERINFO = re.compile(r"(?<=://)[^/?#@]*@")
 _ORIGIN = re.compile(r"^[a-z][a-z0-9+.-]*://[^/?#]*", re.IGNORECASE)
+_UNSAFE_NAME = re.compile(r"[^\w .()+-]+")
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
     id TEXT PRIMARY KEY,
@@ -141,6 +147,28 @@ def _folder_size(path: Path) -> int:
 
 def _now() -> str:
     return _iso(datetime.now(UTC).timestamp()) or ""
+
+
+def runs_root() -> Path:
+    """Where every project's runs are kept: `$VOICEQA_RUNS_DIR`, else `~/Desktop/voiceqa-runs`."""
+    configured = os.environ.get(RUNS_ENV, "").strip()
+    if configured:
+        return Path(configured).expanduser().absolute()
+    return Path.home() / "Desktop" / "voiceqa-runs"
+
+
+def _safe_name(name: str) -> str:
+    return _UNSAFE_NAME.sub("-", name).strip(" .-")[:80].strip(" .-")
+
+
+def project_name(project: Path) -> str:
+    """The project's folder under the runs root: the profile's [project] name, else the folder's."""
+    try:
+        name = tomllib.loads((project / PROFILE_FILE).read_text("utf-8"))["project"]["name"]
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, KeyError, TypeError):
+        name = None
+    named = _safe_name(name) if isinstance(name, str) else ""
+    return named or _safe_name(project.name) or "project"
 
 
 _last_start = datetime.min.replace(tzinfo=UTC)
@@ -286,9 +314,21 @@ class Run:
         self._write("network.har", _dumps(_har(self._har)))
         self._write("report.md", mask_known(self._report()))
         self._mask_folder()
+        self._write(viewer.PAGE, mask_known(viewer.render_run(self.path)))
         size = _folder_size(self.path)
         self.store._index_upsert(self._info(size))
+        self.store.write_index_page()
         return self._info(size)
+
+    def evidence_file(self, rel: str) -> Path:
+        """A path in the run folder for another program to write, checked like every write."""
+        self._require_open()
+        return self._target(rel)
+
+    @property
+    def page(self) -> Path:
+        """The run's HTML page, written when the run ends."""
+        return self.path / viewer.PAGE
 
     def _write_run_json(self) -> None:
         run = {
@@ -554,22 +594,25 @@ def _har(entries: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 class RunStore:
-    """The runs of one project. Writes only under `<project>/.voiceqa/runs`."""
+    """The runs of one project, in `<runs root>/<project name>/`. Writes nothing in the project."""
 
     def __init__(self, project_dir: Path) -> None:
         project = Path(project_dir).resolve()
         if not project.is_dir():
             raise StoreError(f"not a folder: {project}")
-        voiceqa_dir = project / RUNS_DIR.parent
-        root = project / RUNS_DIR
-        for part in (voiceqa_dir, root):
+        top = runs_root()
+        folder = top / project_name(project)
+        for part in (top, folder):
             if part.is_symlink():
-                raise StoreError(f"{part} is a symlink; runs are kept only inside the project")
+                raise StoreError(f"{part} is a symlink; voiceqa keeps runs only in a real folder")
             if part.exists() and not part.is_dir():
                 raise StoreError(f"{part} is not a folder")
         self.project = project
-        self.root = root
-        self.index_path = root / INDEX_NAME
+        # Resolved once the last parts are known not to be links, so a linked /tmp still works.
+        self.runs_root = top.resolve()
+        self.root = self.runs_root / folder.name
+        self.index_path = self.root / INDEX_NAME
+        self.index_page = self.runs_root / viewer.PAGE
 
     def start(self, goal: str, environment: str) -> Run:
         self.root.mkdir(parents=True, exist_ok=True)
@@ -583,18 +626,19 @@ class RunStore:
     def get(self, run_id: str) -> RunInfo | None:
         if not _RUN_ID.match(run_id):
             return None
-        return self._read_folder(self.root / run_id)
+        return _read_run(self.root / run_id)
 
     def reindex(self) -> int:
         """Rebuild the index from the run folders; returns how many runs it holds."""
         if not self.root.is_dir():
             return 0
-        runs = [info for path in self._run_folders() if (info := self._read_folder(path))]
+        runs = [info for path in _run_folders(self.root) if (info := _read_run(path))]
         with self._connect() as db:
             db.execute("DELETE FROM runs")
             db.executemany(
                 "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?)", [_row(info) for info in runs]
             )
+        self.write_index_page()
         return len(runs)
 
     def prune(self, keep: int = KEEP_RUNS, max_bytes: int = MAX_BYTES) -> list[str]:
@@ -603,7 +647,7 @@ class RunStore:
             raise ValueError("keep must be at least 1")
         if not self.root.is_dir():
             return []
-        folders = self._run_folders()  # oldest first
+        folders = _run_folders(self.root)  # oldest first
         sizes = {path: _folder_size(path) for path in folders}
         count, total = len(folders), sum(sizes.values())
         deleted: list[str] = []
@@ -617,32 +661,28 @@ class RunStore:
         if deleted and self.index_path.exists():
             with self._connect() as db:
                 db.executemany("DELETE FROM runs WHERE id = ?", [(i,) for i in deleted])
+        if deleted:
+            self.write_index_page()
         return deleted
 
-    def _run_folders(self) -> list[Path]:
-        return sorted(
-            p
-            for p in self.root.iterdir()
-            if _RUN_ID.match(p.name) and not p.is_symlink() and p.is_dir()
-        )
-
-    def _read_folder(self, path: Path) -> RunInfo | None:
-        if path.is_symlink() or not path.is_dir():
-            return None
-        try:
-            run = json.loads((path / "run.json").read_text(encoding="utf-8"))
-            return RunInfo(
-                id=path.name,
-                started=str(run["started"]),
-                ended=run.get("ended"),
-                outcome=run.get("outcome"),
-                goal=str(run.get("goal", "")),
-                environment=str(run.get("environment", "")),
-                size_bytes=_folder_size(path),
-                path=path,
-            )
-        except (OSError, ValueError, KeyError, TypeError):
-            return None
+    def write_index_page(self) -> Path:
+        """Write `index.html` at the runs root: every project's runs, read from their folders."""
+        projects = []
+        for folder in sorted(self.runs_root.iterdir()):
+            if folder.is_symlink() or not folder.is_dir():
+                continue
+            runs = [info for path in _run_folders(folder) if (info := _read_run(path))]
+            if runs:
+                projects.append((folder.name, runs[::-1]))
+        page = self.index_page
+        if page.is_symlink():
+            raise StoreError(f"{page} is a symlink")
+        tmp = page.with_name(f".{page.name}.{secrets.token_hex(4)}.tmp")
+        # "x" refuses an existing file or link at the temporary name.
+        with tmp.open("x", encoding="utf-8") as out:
+            out.write(mask_known(viewer.render_index(projects)))
+        tmp.replace(page)
+        return page
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -679,3 +719,35 @@ class RunStore:
 
 def _row(info: RunInfo) -> tuple[Any, ...]:
     return astuple(info)[:-1]  # every column but the path
+
+
+def _run_folders(folder: Path) -> list[Path]:
+    """Run folders, oldest first; links and anything not named like a run are left out."""
+    return sorted(
+        p for p in folder.iterdir() if _RUN_ID.match(p.name) and not p.is_symlink() and p.is_dir()
+    )
+
+
+def legacy_runs(project: Path) -> list[Path]:
+    """Run folders an older voiceqa left in the project; they are never moved or deleted."""
+    old = project / LEGACY_RUNS_DIR
+    return [] if old.is_symlink() or not old.is_dir() else _run_folders(old)
+
+
+def _read_run(path: Path) -> RunInfo | None:
+    if path.is_symlink() or not path.is_dir():
+        return None
+    try:
+        run = json.loads((path / "run.json").read_text(encoding="utf-8"))
+        return RunInfo(
+            id=path.name,
+            started=str(run["started"]),
+            ended=run.get("ended"),
+            outcome=run.get("outcome"),
+            goal=str(run.get("goal", "")),
+            environment=str(run.get("environment", "")),
+            size_bytes=_folder_size(path),
+            path=path,
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        return None

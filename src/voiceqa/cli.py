@@ -122,7 +122,9 @@ def runs_show(
     run_id: Annotated[str, typer.Argument(help="Run id from `voiceqa runs list`.")],
     project: ProjectOption = Path(),
 ) -> None:
-    """Print a run's report and where its folder is."""
+    """Print a run's report, where its folder is and its HTML page."""
+    from voiceqa.viewer import PAGE
+
     info = _run_store(project).get(run_id)
     if info is None:
         typer.echo(f"No run {run_id}.", err=True)
@@ -131,6 +133,8 @@ def runs_show(
     shown = report if report.is_file() else info.path / "run.json"
     typer.echo(shown.read_text("utf-8"))
     typer.echo(f"Folder: {info.path}")
+    if (info.path / PAGE).is_file():
+        typer.echo(f"Page: {info.path / PAGE}")
 
 
 @runs_app.command("prune")

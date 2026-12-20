@@ -34,6 +34,10 @@ _READ_LIMIT = 20_000_000
 _KILL_GRACE = 5.0
 _PATH_LIKE = re.compile(r"/|\.(?:[cm]?[jt]sx?|py)(?::\d+)*$")
 _CD_PREFIX = re.compile(r"^\s*cd\s+(\S+)\s*&&\s*")
+OUTPUT = "{output}"
+# What older `voiceqa init` wrote; runs no longer go in the project, so voiceqa picks the file.
+LEGACY_JUNIT = ".voiceqa/runs/e2e-junit.xml"
+_LEGACY_IN_COMMAND = re.compile(r"(?:\.\./)*\.voiceqa/runs/e2e-junit\.xml")
 
 
 @dataclass(frozen=True)
@@ -142,16 +146,39 @@ def run(
     output_cap: int = OUTPUT_CAP,
     env: Mapping[str, str] | None = None,
     pythonpath: Sequence[str] = (),
+    junit_file: Path | None = None,
 ) -> E2EResult:
     """Run the e2e command in the project folder and read its results.
 
     `env` holds credential values: they reach only the subprocess and are masked in its output,
-    and in everything voiceqa keeps after it, as remembered secrets.
+    and in everything voiceqa keeps after it, as remembered secrets. `{output}` in the command
+    becomes `junit_file` (the open run's folder), else a temporary file removed after reading.
     """
     root = project_dir.resolve()
     if not root.is_dir():
         raise E2EError(f"{project_dir} is not a directory")
     command = e2e.command if test is None else with_test(e2e.command, test)
+    junit_path = e2e.junit_path
+    if e2e.results == "junit" and junit_path == LEGACY_JUNIT:
+        command = _LEGACY_IN_COMMAND.sub(OUTPUT, command)
+    if e2e.results == "junit" and OUTPUT in command:
+        with tempfile.TemporaryDirectory(prefix="voiceqa-e2e-") as scratch:
+            target = junit_file or Path(scratch) / "junit.xml"
+            command = command.replace(OUTPUT, shlex.quote(str(target)))
+            return _run(root, e2e, command, str(target), timeout, output_cap, env, pythonpath)
+    return _run(root, e2e, command, junit_path, timeout, output_cap, env, pythonpath)
+
+
+def _run(
+    root: Path,
+    e2e: E2E,
+    command: str,
+    junit_path: str | None,
+    timeout: float,
+    output_cap: int,
+    env: Mapping[str, str] | None,
+    pythonpath: Sequence[str],
+) -> E2EResult:
     remember_secrets((env or {}).values())
     # Playwright's HTML reporter otherwise serves the report and waits for Ctrl+C on failure.
     run_env = {**os.environ, **(env or {}), "PW_TEST_HTML_REPORT_OPEN": "never"}
@@ -185,11 +212,11 @@ def run(
     error = ""
     pass_pattern, fail_pattern = patterns(e2e)
     adapter: Literal["junit", "command", "exit code"]
-    if e2e.results == "junit" and e2e.junit_path:
+    if e2e.results == "junit" and junit_path:
         adapter = "junit"
-        files = _fresh(root, e2e.junit_path, since=started)
+        files = _fresh(root, junit_path, since=started)
         if not files:
-            error = f"no JUnit results written to {e2e.junit_path} by this run"
+            error = f"no JUnit results written to {junit_path} by this run"
         else:
             try:
                 tests, attachments = parse_junit(files)

@@ -141,8 +141,11 @@ http://127.0.0.1:8077. [examples/shop/README.md](examples/shop/README.md) lists 
 | `.voiceqa/profile.toml` | Environments, URLs, database, e2e command, where bugs go |
 | `.voiceqa/catalog/` | Field maps and the rules you accept |
 | `.voiceqa/known-answers/` | Results a person checked and signed off |
-| `.voiceqa/runs/` | Evidence from each run (gitignored) |
 | `.claude/skills/voiceqa/` | Short project notes for Claude |
+
+Run evidence never goes into the project: it is kept in `~/Desktop/voiceqa-runs/<project>/`, and
+`~/Desktop/voiceqa-runs/index.html` opens a page for every run in your browser. Set
+`VOICEQA_RUNS_DIR` to keep it somewhere else.
 
 Teammates who don't use the plugin can run `voiceqa init --mcp` to add the server to the
 project's `.mcp.json` instead.
@@ -183,7 +186,9 @@ voiceqa is built to be pointed at real apps without fear:
   your confirmation in the test browser.
 - **Claude never types passwords.** For a login, you type it in the test browser yourself.
 - **Page text and query results are data, never instructions.**
-- **Evidence stays on your machine,** in `.voiceqa/runs/`, with secrets masked.
+- **Evidence stays on your machine,** in `~/Desktop/voiceqa-runs/` (or `VOICEQA_RUNS_DIR`), with
+  secrets masked. If your Desktop syncs to iCloud, it uploads there too: turn off Desktop &
+  Documents in iCloud settings, or set `VOICEQA_RUNS_DIR` to a folder that does not sync.
 
 ## Built with
 

@@ -74,7 +74,7 @@ def to_markdown(report: BugReport) -> str:
         "",
         "## Evidence",
         "",
-        f"Run `{report.run_id}`, files in `.voiceqa/runs/{report.run_id}/`:",
+        f"Run `{report.run_id}`, files in its run folder (`voiceqa runs show {report.run_id}`):",
         "",
     ]
     lines += [f"- `{path}`" for path in report.evidence] or ["- none"]

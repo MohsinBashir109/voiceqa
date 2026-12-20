@@ -13,7 +13,15 @@ from voiceqa import __version__
 from voiceqa.capture import ConsoleEntry, NetworkCall, PageError
 from voiceqa.cli import app as cli_app
 from voiceqa.redact import REDACTED, remember_secrets
-from voiceqa.store import INDEX_NAME, PNG_SIGNATURE, RUNS_DIR, RunStore, StoreError
+from voiceqa.store import (
+    INDEX_NAME,
+    PNG_SIGNATURE,
+    RUNS_ENV,
+    RunStore,
+    StoreError,
+    project_name,
+    runs_root,
+)
 
 PNG = PNG_SIGNATURE + b"fake image data"
 JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwbGFudGVkIn0.c2lnbmF0dXJlcGxhbnRlZA"
@@ -65,8 +73,9 @@ def test_a_run_folder_holds_every_file_and_reads_as_plain_json(tmp_path: Path) -
     run.add_check("ui", "pass")
     info = run.end("failed", "Cart total disagrees with the API.")
 
-    folder = tmp_path / RUNS_DIR / run.id
+    folder = store.root / run.id
     assert info.path == folder
+    assert list(tmp_path.iterdir()) == []  # nothing is written in the project
     assert info.outcome == "failed"
     assert info.size_bytes > 0
     assert re.fullmatch(r"\d{8}T\d{9}Z-[0-9a-f]{6}", run.id)
@@ -75,6 +84,7 @@ def test_a_run_folder_holds_every_file_and_reads_as_plain_json(tmp_path: Path) -
         "api/001-post-api-orders.json",
         "checks.json",
         "console.log",
+        "index.html",
         "network.har",
         "report.md",
         "run.json",
@@ -206,7 +216,7 @@ def test_planted_secrets_never_reach_any_file(tmp_path: Path) -> None:
     )
     run.end("passed", f"done with token http://h/?token=planted-token-111 and {JWT}")
 
-    text = all_text(tmp_path / RUNS_DIR)
+    text = all_text(store.runs_root)
     assert REDACTED in text
     for secret in planted:
         assert secret not in text, secret
@@ -230,7 +240,7 @@ def test_reindex_rebuilds_from_folders_and_skips_everything_else(tmp_path: Path)
     first.end("passed")
     second = store.start("two", "staging")
     second.end("stopped", "Stopped by the user.")
-    root = tmp_path / RUNS_DIR
+    root = store.root
     (root / "e2e-junit.xml").write_text("<testsuites/>")
     (root / "20990101T000000000Z-zzzzzz").mkdir()  # not a run id
     broken = root / "20000101T000000000Z-abcdef"
@@ -250,7 +260,7 @@ def test_reindex_rebuilds_from_folders_and_skips_everything_else(tmp_path: Path)
 def test_get_reads_one_run_and_refuses_paths(tmp_path: Path) -> None:
     store = RunStore(tmp_path)
     assert store.list() == []
-    assert not (tmp_path / RUNS_DIR).exists()  # reading creates nothing
+    assert not store.root.exists()  # reading creates nothing
     assert store.reindex() == 0
     assert store.prune() == []
     run = store.start("goal", "dev")
@@ -285,20 +295,23 @@ def test_screenshots_must_be_png_and_files_are_copied(tmp_path: Path) -> None:
         run.add_screenshot(b"<html>")
 
 
-def test_runs_path_that_escapes_through_a_symlink_is_refused(tmp_path: Path) -> None:
+def test_a_symlinked_runs_root_or_project_folder_is_refused(
+    tmp_path: Path, runs_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
     project = tmp_path / "project"
     project.mkdir()
-    (project / ".voiceqa").symlink_to(outside)
-    with pytest.raises(StoreError, match="symlink"):
+    linked_root = tmp_path / "linked-root"
+    linked_root.symlink_to(outside)
+    monkeypatch.setenv("VOICEQA_RUNS_DIR", str(linked_root))
+    with pytest.raises(StoreError, match="is a symlink; voiceqa keeps runs only in a real folder"):
         RunStore(project)
 
-    other = tmp_path / "other"
-    (other / ".voiceqa").mkdir(parents=True)
-    (other / RUNS_DIR).symlink_to(outside)
+    monkeypatch.setenv("VOICEQA_RUNS_DIR", str(runs_dir))
+    (runs_dir / "project").symlink_to(outside)
     with pytest.raises(StoreError, match="symlink"):
-        RunStore(other)
+        RunStore(project)
     assert list(outside.iterdir()) == []
 
     (tmp_path / "file-project").write_text("")
@@ -306,7 +319,7 @@ def test_runs_path_that_escapes_through_a_symlink_is_refused(tmp_path: Path) -> 
         RunStore(tmp_path / "file-project")
     flat = tmp_path / "flat"
     flat.mkdir()
-    (flat / ".voiceqa").write_text("")
+    (runs_dir / "flat").write_text("")
     with pytest.raises(StoreError, match="not a folder"):
         RunStore(flat)
 
@@ -320,7 +333,7 @@ def test_symlinks_inside_a_run_folder_are_not_written_through(tmp_path: Path) ->
         run.add_check("x", "pass")
     assert target.read_text() == "keep"
 
-    index = tmp_path / RUNS_DIR / INDEX_NAME
+    index = run.store.index_path
     index.unlink()
     index.symlink_to(target)
     with pytest.raises(StoreError, match="symlink"):
@@ -340,13 +353,13 @@ def finished_runs(store: RunStore, count: int) -> list[str]:
 def test_prune_keeps_the_newest_runs_by_count(tmp_path: Path) -> None:
     store = RunStore(tmp_path)
     ids = finished_runs(store, 5)
-    junit = tmp_path / RUNS_DIR / "e2e-junit.xml"
+    junit = store.root / "e2e-junit.xml"
     junit.write_text("<testsuites/>")
     with pytest.raises(ValueError, match="at least 1"):
         store.prune(keep=0)
     assert store.prune(keep=2) == ids[:3]
     assert [r.id for r in store.list()] == ids[:2:-1]
-    assert sorted(p.name for p in (tmp_path / RUNS_DIR).iterdir()) == sorted(
+    assert sorted(p.name for p in store.root.iterdir()) == sorted(
         [*ids[3:], INDEX_NAME, "e2e-junit.xml"]
     )
     assert store.prune(keep=2) == []
@@ -367,7 +380,7 @@ def test_prune_does_not_follow_a_symlinked_run_folder(tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "precious.txt").write_text("keep")
-    (tmp_path / RUNS_DIR / "20000101T000000000Z-abcdef").symlink_to(outside)
+    (store.root / "20000101T000000000Z-abcdef").symlink_to(outside)
     assert store.prune(keep=1) == ids[:1]
     assert (outside / "precious.txt").read_text() == "keep"
 
@@ -376,7 +389,7 @@ def test_the_index_is_a_plain_sqlite_table(tmp_path: Path) -> None:
     store = RunStore(tmp_path)
     run = store.start("goal", "dev")
     run.end("needs_input", "Which account?")
-    with closing(sqlite3.connect(tmp_path / RUNS_DIR / INDEX_NAME)) as db:
+    with closing(sqlite3.connect(store.index_path)) as db:
         rows = db.execute("SELECT id, outcome, goal, environment, size_bytes FROM runs").fetchall()
     assert len(rows) == 1
     assert rows[0][:4] == (run.id, "needs_input", "goal", "dev")
@@ -444,9 +457,9 @@ def test_remembered_values_never_reach_a_run_folder_or_the_index(tmp_path: Path)
     run.add_check("login", "fail", expected=PLANTED, actual={PLANTED: encoded}, evidence=[PLANTED])
     info = run.end("failed", f"done with {PLANTED}")
 
-    folder = tmp_path / RUNS_DIR
-    files = [p for p in folder.rglob("*") if p.is_file()]
-    assert folder / INDEX_NAME in files
+    files = [p for p in store.runs_root.rglob("*") if p.is_file()]
+    assert store.index_path in files
+    assert run.page in files
     blob = b"\n".join(p.read_bytes() for p in files)
     assert REDACTED.encode() in blob
     for form in planted_forms():
@@ -462,3 +475,81 @@ def test_remembered_values_never_reach_a_run_folder_or_the_index(tmp_path: Path)
     assert REDACTED in shown.output
     for form in planted_forms():
         assert form.decode() not in shown.output + listed.output
+
+
+def test_the_runs_root_is_the_desktop_unless_the_environment_names_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    project = tmp_path / "shop"
+    project.mkdir()
+    monkeypatch.delenv(RUNS_ENV)
+    monkeypatch.setenv("HOME", str(home))
+    assert runs_root() == home / "Desktop" / "voiceqa-runs"
+    store = RunStore(project)
+    assert store.root == home / "Desktop" / "voiceqa-runs" / "shop"
+    assert store.index_page == home / "Desktop" / "voiceqa-runs" / "index.html"
+    assert not home.exists()  # resolving the root writes nothing
+
+    monkeypatch.setenv(RUNS_ENV, "  ")
+    assert runs_root() == home / "Desktop" / "voiceqa-runs"
+    monkeypatch.setenv(RUNS_ENV, "~/evidence")
+    assert runs_root() == home / "evidence"
+
+
+def test_runs_never_live_in_the_project_and_old_runs_stay_untouched(
+    tmp_path: Path, runs_dir: Path
+) -> None:
+    old = tmp_path / ".voiceqa" / "runs" / "20261201T101010000Z-abcdef"
+    old.mkdir(parents=True)
+    (old / "run.json").write_text('{"started": "2026-12-01T10:10:10.000Z", "goal": "old"}')
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+
+    store = RunStore(tmp_path)
+    run = store.start("goal", "dev")
+    run.add_step("open", dispatched=1.0, screenshots=[PNG])
+    run.end("passed")
+    store.prune(keep=1)
+    store.reindex()
+
+    assert not store.root.is_relative_to(tmp_path)
+    assert store.root.parent == runs_dir.resolve()
+    assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
+    assert [r.id for r in store.list()] == [run.id]
+
+
+@pytest.mark.parametrize(
+    ("profile_name", "expected"),
+    [
+        ("shop", "shop"),
+        ("My Shop (staging)", "My Shop (staging)"),
+        ("../../etc/passwd", "etc-passwd"),
+        (".hidden", "hidden"),
+        ("..", "fallback-folder"),
+        ("a/b\\c\x00d\x1be", "a-b-c-d-e"),
+        ("   ", "fallback-folder"),
+        ("x" * 200, "x" * 80),
+    ],
+)
+def test_the_project_name_comes_from_the_profile_as_one_safe_segment(
+    tmp_path: Path, profile_name: str, expected: str
+) -> None:
+    project = tmp_path / "fallback-folder"
+    (project / ".voiceqa").mkdir(parents=True)
+    escaped = json.dumps(profile_name)  # a TOML basic string accepts JSON's escapes
+    (project / ".voiceqa" / "profile.toml").write_text(f"[project]\nname = {escaped}\n")
+    assert project_name(project) == expected
+    assert RunStore(project).root.name == expected
+
+
+def test_the_project_name_falls_back_to_the_folder(tmp_path: Path) -> None:
+    project = tmp_path / ".odd shop"
+    (project / ".voiceqa").mkdir(parents=True)
+    assert project_name(project) == "odd shop"
+    (project / ".voiceqa" / "profile.toml").write_text("[project\nbroken")
+    assert project_name(project) == "odd shop"
+    (project / ".voiceqa" / "profile.toml").write_text("[project]\nname = 3\n")
+    assert project_name(project) == "odd shop"
+    nameless = tmp_path / "..."
+    nameless.mkdir()
+    assert project_name(nameless) == "project"

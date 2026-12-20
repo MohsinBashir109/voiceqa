@@ -9,7 +9,6 @@ from voiceqa.profile import load
 
 ALLOWED = {
     ".voiceqa/profile.toml",
-    ".voiceqa/.gitignore",
     ".voiceqa/catalog/README.md",
     ".voiceqa/known-answers/README.md",
     ".claude/skills/voiceqa/SKILL.md",
@@ -86,16 +85,16 @@ def test_react_vite_express_playwright(tmp_path: Path) -> None:
     assert profile.e2e is not None
     assert profile.e2e.results == "junit"
     assert profile.e2e.command == (
-        "PLAYWRIGHT_JUNIT_OUTPUT_NAME=.voiceqa/runs/e2e-junit.xml "
-        "npx playwright test --reporter=list,junit"
+        "PLAYWRIGHT_JUNIT_OUTPUT_NAME={output} npx playwright test --reporter=list,junit"
     )
+    assert profile.e2e.junit_path is None  # voiceqa names the file, outside the project
     assert profile.e2e.tests_dir == "e2e"
     assert profile.e2e.example_test == "e2e/cart.spec.ts"
     assert set(_actions(report).values()) == {"create"}
     assert set(report.written) == ALLOWED
 
     assert load(tmp_path / ".voiceqa/profile.toml") == profile
-    assert (tmp_path / ".voiceqa/.gitignore").read_text() == "runs/\n"
+    assert not (tmp_path / ".voiceqa/.gitignore").exists()  # runs no longer live in the project
     assert not (tmp_path / ".mcp.json").exists()
     skill = (tmp_path / ".claude/skills/voiceqa/SKILL.md").read_text()
     assert skill.startswith("---\nname: voiceqa\ndescription: ")
@@ -140,10 +139,8 @@ def test_fastapi_pytest_playwright_sqlite(tmp_path: Path) -> None:
     assert report.detected["e2e"] == "pytest-playwright"
     assert report.sources["e2e"] == "pyproject.toml:5"
     assert profile.e2e is not None
-    assert profile.e2e.command == (
-        "uv run python -m pytest tests/e2e --junitxml=.voiceqa/runs/e2e-junit.xml"
-    )
-    assert profile.e2e.junit_path == ".voiceqa/runs/e2e-junit.xml"
+    assert profile.e2e.command == "uv run python -m pytest tests/e2e --junitxml={output}"
+    assert profile.e2e.junit_path is None
     assert profile.e2e.example_test == "tests/e2e/test_login.py"
 
 

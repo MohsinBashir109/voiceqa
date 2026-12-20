@@ -58,10 +58,9 @@ Always:
    url_env = "SHOP_DB_URL"     # or url = "sqlite:///path/app.db"; never a password in a url
 
    [e2e]
-   command = "npx playwright test --reporter=list,junit"
+   command = "PLAYWRIGHT_JUNIT_OUTPUT_NAME={output} npx playwright test --reporter=list,junit"
    tests_dir = "e2e"
-   results = "junit"           # junit | command
-   junit_path = "test-results/junit.xml"
+   results = "junit"           # junit | command; {output}: voiceqa names the file, outside the project
    example_test = "e2e/cart.spec.ts"
    ```
    Call `doctor()` again until the profile and e2e checks pass.
@@ -136,8 +135,8 @@ Always:
 5. If the user changes the plan, `run_plan(steps=[...])` with the new list and go on.
 6. `run_end(outcome="failed", summary="...")`. outcome: `passed` (checks ran, none failed),
    `failed`, `needs_input`, `unverified` (steps ran, no check proved anything), `stopped`,
-   `error`. Then give the user the run `folder`, the `report` path, and each failure in one
-   line, and offer the bug path for each.
+   `error`. Then give the user the run's `page` path (open it in a browser), and each failure
+   in one line, and offer the bug path for each.
 
 ## 3. Typed check
 

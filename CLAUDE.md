@@ -22,7 +22,7 @@ uv run voiceqa --help
   Never add a second path.
 - voiceqa never calls a model API: Claude Code is the agent, voiceqa is tools.
 - The app's database is read-only, always: no code path writes to it. (voiceqa's own run index,
-  `.voiceqa/runs/index.sqlite`, is the only database voiceqa writes.)
+  `~/Desktop/voiceqa-runs/<project>/index.sqlite` (or under `$VOICEQA_RUNS_DIR`), is the only database voiceqa writes.)
 - Tests run offline: no network, no real browser or database unless a test is marked
   `@pytest.mark.live` (skipped by default).
 - Redact secrets (`voiceqa.redact`) before anything is stored, logged or returned by MCP.

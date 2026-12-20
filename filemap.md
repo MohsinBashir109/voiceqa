@@ -23,7 +23,7 @@ src/voiceqa/redact.py — secret redaction for headers, URLs, JSON bodies and fr
 scripts/spike_capture.py — task 3 spike: record while a person clicks, write OUT_DIR/summary.json on Ctrl+C
 tests/test_cli.py — CLI tests via CliRunner: --version, doctor, mcp wiring
 tests/test_mcp_server.py — ping via FastMCP instance; `voiceqa mcp` over stdio with the SDK client
-tests/conftest.py — forgets remembered secrets after every test
+tests/conftest.py — forgets remembered secrets after every test; VOICEQA_RUNS_DIR set to a temp folder so no test writes to the Desktop
 tests/test_redact.py — secret key names, headers, URLs, JSON and text redaction; remembered values in every encoding
 tests/test_chrome.py — loopback guard, port-file discovery, launch failures (no real browser)
 tests/test_capture.py — step grouping, time windows, summary, recorder handlers with fakes (no browser)
@@ -33,7 +33,7 @@ plugin/.claude-plugin/plugin.json — Claude Code plugin manifest
 plugin/.mcp.json — registers the voiceqa MCP server (`voiceqa mcp`)
 plugin/skills/voiceqa/SKILL.md — plugin skill: first run, watch, check, e2e, bug path, sign-off, deployed, safety
 src/voiceqa/doctor.py — environment checks with fixes; run_checks() for the CLI and MCP
-tests/test_doctor.py — doctor checks with fakes; CLI exit codes and --json
+tests/test_doctor.py — doctor checks with fakes; CLI exit codes and --json; old runs in the project, iCloud Desktop warning
 src/voiceqa/profile.py — .voiceqa/profile.toml models (strict), load with key-path errors, dump; refuses URLs with passwords; [credentials] names and project file
 src/voiceqa/credentials.py — e2e credentials: environment, then Keychain (voiceqa:<project>), then the project file (this or the main checkout, read in place, .py never run); values in memory only; keychain_get/keychain_set (value on stdin)
 src/voiceqa/credentials_page.py — one-time page on 127.0.0.1 (token path, Host/Origin checks, one submit, timeout) in the default browser for missing credentials; optional Keychain save
@@ -48,12 +48,14 @@ tests/test_driver.py — driver result shaping, refs, URL refusal, waits with fa
 tests/test_driver_live.py — live: driver drives a local form end to end, calls attributed to steps
 docs/spike-chrome.md — task 3 findings: why Chrome for Testing, capture details, limits
 docs/freefall-study.md — how Freefall is built and what voiceqa adopts with Claude as the brain
-src/voiceqa/store.py — run folders (.voiceqa/runs/<id>/) and the SQLite index; redacted writes, remembered values masked again at end, symlink refusal, prune
-tests/test_store.py — run folder layout, planted-secret scans (folder, index, runs show), index, prune, symlink refusal
+src/voiceqa/store.py — run folders (~/Desktop/voiceqa-runs/<project>/<id>/, or VOICEQA_RUNS_DIR) and each project's SQLite index; project name from the profile; redacted writes, remembered values masked again at end, symlink refusal, prune, viewer pages at run end and prune
+tests/test_store.py — run folder layout, runs root and project name, nothing in the project, planted-secret scans (folder, index, pages, runs show), index, prune, symlink refusal
+src/voiceqa/viewer.py — static HTML viewer: index.html of every project's runs and a page per run (steps, screenshots, checks, API calls, errors, report.md); inline CSS, no script, every value redacted and escaped
+tests/test_viewer.py — every section, escaping of captured values, relative links only, prune updates the index, symlink refusal
 src/voiceqa/db.py — the only app-database connection: single-read parser, read-only transactions, loopback allow-list, limits, redacted errors
 tests/test_db.py — SQLite reads; writes refused by parser and database; hosts, schema, limits; live Postgres if VOICEQA_TEST_PG_URL
 src/voiceqa/e2e/results.py — E2E result models; JUnit XML and pass/fail line adapters; scrub, artifact paths
-src/voiceqa/e2e/runner.py — run the profile's e2e command: presets, one-test selection, timeout, capped redacted output; credential env and PYTHONPATH for the subprocess only
+src/voiceqa/e2e/runner.py — run the profile's e2e command: presets, one-test selection, {output} JUnit file outside the project (run folder or temp; old .voiceqa/runs path redirected), timeout, capped redacted output; credential env and PYTHONPATH for the subprocess only
 src/voiceqa/e2e/regression.py — conventions for a new test in the project's style; prove_fails_then_passes
 src/voiceqa/e2e/check.py — doctor check: the profile's e2e command can start
 tests/test_e2e_*.py — JUnit and line adapters, runner selection, timeouts, redaction, conventions
