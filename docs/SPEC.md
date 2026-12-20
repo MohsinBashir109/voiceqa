@@ -162,8 +162,8 @@ what changed. Continue from Claude Code.", End run. Popover surface, 0.5px borde
 ## Safety
 
 - Database: read-only transactions always. Local projects use the local database found in the
-  project's setup. Deployed environments ask each run: local, deployed (read-only user,
-  confirmed) or none.
+  project's setup. Deployed environments ask each run: local or none. voiceqa never
+  connects to a non-local database.
 - Writes through the app follow `writes` per environment. `observe` (production): risky
   controls are refused and non-safe HTTP requests to the app are blocked. `allow`: delete, send,
   pay and credential actions wait for the user's confirmation in the test browser unless

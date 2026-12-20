@@ -209,6 +209,37 @@ replay on the example app; a changed label hands off; a refused step ends the re
 ## 27. Hands-free listen spike (parked)
 Only if the user wants hands-free loops after task 19. Voice stays macOS Dictation until then.
 
+## 28. Setup rules (Medium) [approved 2026-12-20]
+Skill and `voiceqa init`. One setup question per message; a yes approves only the decision it
+answers. Every detected port and database comes with the file and line it was read from, and the
+skill checks it against the project's own config before writing. `DATABASE_URL` (and any other
+detected database variable) is never used without the user naming it. Never ask for a password in
+chat; never copy a credentials file between worktrees. Verify: init tests for sources and for the
+database question; skill test for the wording.
+
+## 29. Local databases only (Light) [approved 2026-12-20]
+Remove the confirmed-deployed path from `db.py`, the doctor and the MCP `db_query` flow; any
+non-loopback host is refused, whatever the user answers. Verify: db and MCP tests.
+
+## 30. Credential lookup (Careful) [approved 2026-12-20; after 28]
+Profile `[credentials]`: the env var names a run needs and an optional project credentials file.
+Lookup order: environment, macOS Keychain (service `voiceqa:<project>`), the project file in this
+checkout or the main checkout (found through `git rev-parse --git-common-dir`), read in place and
+never copied; a `.py` file is never executed, its folder is put on the e2e run's `PYTHONPATH`.
+Values reach the e2e subprocess in memory only. Verify: unit tests for each source and order.
+
+## 31. Credentials page (Careful) [after 30]
+Before a run, if anything is missing: a page on 127.0.0.1 (random port, one-time token) in the
+user's default browser, never the test browser. It shows what was found and where (names only,
+never values), inputs for the rest and "Save to Keychain". One submit, then it shuts down; a
+timeout shuts it too. Values live in memory for that run only. Verify: tests for token, single
+submit, shutdown, no value in any response or log.
+
+## 32. Strip credential values from evidence (Careful) [after 30]
+The run's actual credential values are replaced with the redaction marker in HAR files, API logs,
+console, page errors, e2e output, bug reports and anything else voiceqa stores or returns.
+Verify: a planted value never appears in a run folder or a tool result.
+
 ## 23. Publish
 Only after the user's explicit yes at that moment: create the GitHub repo under the user's
 account, push, tag, release to PyPI via Trusted Publishing.

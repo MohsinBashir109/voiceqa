@@ -68,7 +68,7 @@ class QueryRefused(DatabaseError):
 
 
 class HostNotAllowed(DatabaseError):
-    """The database is not local and the run did not choose a confirmed deployed database."""
+    """The database is not local: voiceqa reads only local databases."""
 
 
 class QueryResult(TypedDict):
@@ -164,12 +164,10 @@ def dialect_of(url: str) -> Dialect:
     return engine  # type: ignore[return-value]
 
 
-def check_host(
-    url: str, *, deployed_confirmed: bool = False, environ: Mapping[str, str] = os.environ
-) -> None:
-    """Allow only loopback hosts and unix sockets, unless a deployed database was confirmed."""
+def check_host(url: str, *, environ: Mapping[str, str] = os.environ) -> None:
+    """Allow only sqlite files, loopback hosts and unix sockets."""
     dialect = dialect_of(url)
-    if dialect == "sqlite" or deployed_confirmed:
+    if dialect == "sqlite":
         return
     parts = urlsplit(url)
     query = parse_qs(parts.query)
@@ -190,9 +188,9 @@ def check_host(
     for host in hosts:
         if not _is_local(host):
             raise HostNotAllowed(
-                f"{host} is not a local database host. voiceqa reads a deployed database only "
-                "when the run chose it and you confirmed.",
-                "Use the local database, or choose the deployed one when the run asks.",
+                f"{host} is not a local database host.",
+                "voiceqa reads only local databases: point the URL at localhost, a unix "
+                "socket or a sqlite file, or run without a database.",
             )
 
 
@@ -248,14 +246,13 @@ class ReadOnlyDatabase:
         url: str,
         *,
         schema: str | None = None,
-        deployed_confirmed: bool = False,
         max_rows: int = DEFAULT_MAX_ROWS,
         timeout_s: float = DEFAULT_TIMEOUT_S,
         base_dir: Path | None = None,
         environ: Mapping[str, str] = os.environ,
     ) -> None:
         self.dialect = dialect_of(url)
-        check_host(url, deployed_confirmed=deployed_confirmed, environ=environ)
+        check_host(url, environ=environ)
         if schema is not None:
             if self.dialect != "postgres":
                 raise DatabaseError(
@@ -283,7 +280,6 @@ class ReadOnlyDatabase:
         entry: Database,
         project_dir: Path,
         *,
-        deployed_confirmed: bool = False,
         environ: Mapping[str, str] = os.environ,
         max_rows: int = DEFAULT_MAX_ROWS,
         timeout_s: float = DEFAULT_TIMEOUT_S,
@@ -291,7 +287,6 @@ class ReadOnlyDatabase:
         return cls(
             resolve_url(entry, project_dir, environ),
             schema=entry.db_schema,
-            deployed_confirmed=deployed_confirmed,
             max_rows=max_rows,
             timeout_s=timeout_s,
             base_dir=project_dir,

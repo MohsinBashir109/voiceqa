@@ -271,7 +271,13 @@ def test_other_hosts_refused(url: str, environ: dict[str, str]) -> None:
     with pytest.raises(HostNotAllowed) as refused:
         check_host(url, environ=environ)
     assert refused.value.fix
-    check_host(url, deployed_confirmed=True, environ=environ)
+
+
+def test_deployed_host_refused_even_when_confirmed() -> None:
+    with pytest.raises(TypeError):
+        check_host("postgresql://app@db.example.com/shop", deployed_confirmed=True)  # type: ignore[call-arg]
+    with pytest.raises(HostNotAllowed):
+        check_host("postgresql://app@db.example.com/shop")
 
 
 def test_pghost_ignored_when_url_names_host() -> None:

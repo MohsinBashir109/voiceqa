@@ -52,7 +52,7 @@ GENERIC_FIX = "If it is about the browser, the database or the e2e setup, call d
 _DATABASES: dict[str, tuple[DatabaseChoice, ...]] = {
     "local": ("local", "none"),
     "none": ("none",),
-    "ask": ("local", "deployed", "none"),
+    "ask": ("local", "none"),
 }
 _FIXES: tuple[tuple[type[Exception], str], ...] = (
     (ProfileError, "Fix .voiceqa/profile.toml as described, or run `voiceqa init` again."),
@@ -174,6 +174,11 @@ def _choose_database(setting: str, answer: DatabaseChoice | None) -> DatabaseCho
     """The run's database, or None while the user has not chosen one."""
     if answer is None:
         return None if setting == "ask" else _DATABASES[setting][0]
+    if answer == "deployed":
+        raise Refused(
+            "voiceqa does not connect to a deployed database",
+            'voiceqa reads only local databases. Use database="local" or database="none".',
+        )
     if answer not in _DATABASES[setting]:
         raise Refused(
             f'database = "{answer}" is not allowed where the profile says database = "{setting}"',
@@ -393,9 +398,8 @@ class Session:
                     "ok": False,
                     "needs_input": "database",
                     "error": f"{environment} asks which database to read on every run",
-                    "question": "Which database should this run read: local, deployed "
-                    "(read-only), or none?",
-                    "choices": ["local", "deployed", "none"],
+                    "question": "Which database should this run read: local, or none?",
+                    "choices": ["local", "none"],
                     "fix": "Ask the user, then call run_start again with database set to their "
                     "answer. Never choose for them.",
                 }
@@ -426,8 +430,7 @@ class Session:
     ) -> ReadOnlyDatabase | None:
         if choice == "none":
             return None
-        # Local reads [database.local]; a deployed database is the environment's own entry.
-        name = "local" if choice == "local" else environment
+        name = "local"
         entry = profile.database.get(name)
         if entry is None:
             raise Refused(
@@ -435,7 +438,7 @@ class Session:
                 _or_none(f"Add [database.{name}] with url_env to .voiceqa/profile.toml."),
             )
         try:
-            db = ReadOnlyDatabase.from_profile(entry, root, deployed_confirmed=choice == "deployed")
+            db = ReadOnlyDatabase.from_profile(entry, root)
         except DatabaseError as e:
             raise Refused(f"the {choice} database cannot be used: {e}", _or_none(e.fix)) from None
         try:
@@ -831,7 +834,7 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
 
         `environment` names one in .voiceqa/profile.toml; writes and dry_run may only make it
         stricter. If the result has `needs_input: "database"`, ask the user and call again with
-        database set to their answer (local, deployed or none); never choose for them. One run
+        database set to their answer (local or none); never choose for them. One run
         at a time; `project` defaults to the server's folder.
         """
         return await session.run_start(goal, environment, plan, writes, dry_run, database, project)

@@ -359,15 +359,16 @@ async def test_an_ask_environment_waits_for_the_users_database_choice(project: P
     asked = await project.call("run_start", goal="x", environment="prod", project=root)
     assert asked["ok"] is False
     assert asked["needs_input"] == "database"
-    assert asked["choices"] == ["local", "deployed", "none"]
+    assert asked["choices"] == ["local", "none"]
     assert "Never choose for them" in asked["fix"]
     assert not (project.root / ".voiceqa" / "runs").exists()
 
     deployed = await project.call(
         "run_start", goal="x", environment="prod", database="deployed", project=root
     )
-    assert "no [database.prod]" in deployed["error"]
-    assert 'database="none"' in deployed["fix"]
+    assert deployed["ok"] is False
+    assert "deployed database" in deployed["error"]
+    assert "only local databases" in deployed["fix"]
 
     local = await project.call(
         "run_start", goal="x", environment="prod", database="local", project=root
