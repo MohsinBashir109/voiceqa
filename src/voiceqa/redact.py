@@ -1,7 +1,7 @@
 """Keep secrets out of everything voiceqa stores, logs or returns."""
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -30,6 +30,25 @@ _JWT = re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]*")
 _QUERY_PARAM = re.compile(r"([?&#;]([A-Za-z0-9_.-]+)=)[^&#\s\"\']+")
 _AUTH_SCHEME = re.compile(r"\b(Bearer|Basic|DPoP)\s+[\w.~+/=-]{8,}", re.IGNORECASE)
 
+# The current run's own credential values, in memory only. Shorter ones would mask ordinary text.
+_MIN_SECRET = 4
+_known: set[str] = set()
+
+
+def remember_secrets(values: Iterable[str]) -> None:
+    _known.update(v for v in values if len(v) >= _MIN_SECRET)
+
+
+def forget_secrets() -> None:
+    _known.clear()
+
+
+def _mask_known(text: str) -> str:
+    # Longest first, so a value that contains another is masked whole.
+    for value in sorted(_known, key=len, reverse=True):
+        text = text.replace(value, REDACTED)
+    return text
+
 
 def is_secret_key(name: str) -> bool:
     key = re.sub(r"[^a-z0-9]", "", name.lower())
@@ -37,7 +56,8 @@ def is_secret_key(name: str) -> bool:
 
 
 def redact_text(text: str) -> str:
-    """Mask JWTs and `Bearer`/`Basic`/`DPoP` credentials wherever they appear."""
+    """Mask the run's credential values, JWTs and `Bearer`/`Basic`/`DPoP` credentials."""
+    text = _mask_known(text)
     text = _AUTH_SCHEME.sub(lambda m: f"{m.group(1)} {REDACTED}", text)
     text = _QUERY_PARAM.sub(
         lambda m: f"{m.group(1)}{REDACTED}" if is_secret_key(m.group(2)) else m.group(0), text

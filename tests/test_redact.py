@@ -121,3 +121,16 @@ def test_redact_text_masks_secret_params_in_embedded_urls() -> None:
     text = redact_text("callback https://h.com/cb?token=abc123&page=2 failed")
     assert "abc123" not in text
     assert "page=2" in text
+
+
+def test_remembered_secrets_are_masked_until_forgotten() -> None:
+    from voiceqa.redact import forget_secrets, remember_secrets
+
+    remember_secrets(["hunter2pw", "abc", "hunter2pw-long"])
+    try:
+        assert redact_text("pw hunter2pw-long and hunter2pw, abc") == (
+            f"pw {REDACTED} and {REDACTED}, abc"
+        )
+    finally:
+        forget_secrets()
+    assert redact_text("hunter2pw") == "hunter2pw"
