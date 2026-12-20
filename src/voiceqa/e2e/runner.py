@@ -216,12 +216,13 @@ def run(
 
 
 def _stop(proc: subprocess.Popen[bytes]) -> None:
-    # The shell's children (browsers, dev servers) share its process group.
-    with contextlib.suppress(ProcessLookupError):
+    # The shell's children (browsers, dev servers) share its process group. macOS answers EPERM,
+    # not ESRCH, when only zombies are left in the group.
+    with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(proc.pid, signal.SIGTERM)
     with contextlib.suppress(subprocess.TimeoutExpired):
         proc.wait(timeout=_KILL_GRACE)
-    with contextlib.suppress(ProcessLookupError):
+    with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(proc.pid, signal.SIGKILL)
     proc.wait()
 
