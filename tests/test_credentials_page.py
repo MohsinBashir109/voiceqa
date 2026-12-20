@@ -290,10 +290,13 @@ def test_a_real_browser_submits_the_form(tmp_path: Path) -> None:
 
     urls: queue.Queue[str] = queue.Queue()
     outcome: list[Submitted | None] = []
+
+    def opener(url: str) -> bool:
+        urls.put(url)
+        return True
+
     thread = threading.Thread(
-        target=lambda: outcome.append(
-            ask(resolved(), timeout=30, opener=lambda url: urls.put(url) or True)
-        ),
+        target=lambda: outcome.append(ask(resolved(), timeout=30, opener=opener)),
         daemon=True,
     )
     thread.start()
