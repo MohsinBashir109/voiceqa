@@ -10,9 +10,9 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
-authors = [{ name = "voiceqa contributors" }]
+authors = [{ name = "Mohsin Bashir" }]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Operating System :: MacOS",
@@ -32,6 +32,11 @@ dependencies = [
     "mcp>=1.30,<2",
     "tomli-w>=1.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/MohsinBashir109/voiceqa"
+Issues = "https://github.com/MohsinBashir109/voiceqa/issues"
+Changelog = "https://github.com/MohsinBashir109/voiceqa/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 postgres = ["psycopg[binary]>=3.1"]

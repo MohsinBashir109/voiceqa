@@ -131,7 +131,7 @@ async def test_records_a_person_clicking(
 
     rec = Recorder()
     await rec.attach(endpoint.http_url)
-    # The person (Freefall later) drives through a connection of its own.
+    # The person drives through a connection of its own.
     async with async_playwright() as p:
         person = await p.chromium.connect_over_cdp(endpoint.http_url)
         page = person.contexts[0].pages[0]

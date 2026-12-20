@@ -1,9 +1,10 @@
 {
   "name": "voiceqa",
   "description": "Test any web app by voice: screen, API and database must agree.",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "author": {
-    "name": "voiceqa contributors"
+    "name": "Mohsin Bashir",
+    "url": "https://github.com/MohsinBashir109"
   },
   "license": "MIT"
 }
