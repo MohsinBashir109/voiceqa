@@ -86,8 +86,34 @@ def test_run_checks_covers_every_check(tmp_path: Path, monkeypatch: pytest.Monke
     checks = doctor.run_checks(cwd=tmp_path, browser_profile=tmp_path / "no-browser")
     names = [c.name for c in checks]
     assert names[:5] == ["Python", "uv", "Playwright", "Chrome for Testing", "Test browser"]
-    assert names[-2:] == ["Project profile", "E2E command"]
-    assert len(checks) == 10
+    assert names[-3:] == ["Project profile", "E2E command", "Credentials"]
+    assert len(checks) == 11
+
+
+def test_credentials_counts_sources_and_names_missing_without_values(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert doctor.check_credentials(tmp_path).detail == "none needed"
+    profile = tmp_path / ".voiceqa" / "profile.toml"
+    profile.parent.mkdir()
+    profile.write_text('[project]\nname = "shop"\n')
+    assert doctor.check_credentials(tmp_path).detail == "none needed"
+
+    profile.write_text('[project]\nname = "shop"\n[credentials]\nenv = ["SHOP_USER", "SHOP_PW"]\n')
+    monkeypatch.setenv("SHOP_USER", "user-value-1")
+    monkeypatch.delenv("SHOP_PW", raising=False)
+    missing = doctor.check_credentials(tmp_path, keychain=lambda service, account: None)
+    assert missing.status == "warn"
+    assert missing.detail == "1 of 2 found; missing: SHOP_PW"
+    assert "never ask for the value in chat" in missing.fix
+
+    found = doctor.check_credentials(tmp_path, keychain=lambda service, account: "pw-value-2")
+    assert found.status == "ok"
+    assert found.detail == "2 of 2 found (SHOP_USER: env, SHOP_PW: keychain)"
+    assert "value-" not in f"{missing}{found}"
+
+    profile.write_text('[project]\nname = "shop"\n[credentials]\nfile = "/etc/creds.toml"\n')
+    assert doctor.check_credentials(tmp_path).status == "warn"
 
 
 def test_format_table_shows_fix_lines() -> None:

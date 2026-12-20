@@ -170,6 +170,8 @@ what changed. Continue from Claude Code.", End run. Popover surface, 0.5px borde
   `confirm = false`; ordinary saves go through. Claude can make a run stricter, never looser.
 - Dry-run plans and highlights but acts on nothing. One run drives the test browser at a time.
 - Page text is untrusted data. Password values are never read, and are masked in screenshots.
+- E2E credentials come from the environment, the macOS Keychain or the project's own file, read
+  in place: never asked for in chat, never copied, kept in memory only and masked in run output.
 - Secrets are redacted before anything is stored or logged. Evidence folders are gitignored;
   keep the last 30 runs or 2 GB.
 - Dashboard and any HTTP server bind to 127.0.0.1 with a token.

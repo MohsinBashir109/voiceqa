@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from voiceqa import __version__, mcp_server
+from voiceqa import __version__, credentials, mcp_server
 from voiceqa.cli import app
 
 runner = CliRunner()
@@ -45,6 +45,34 @@ def test_runs_list_empty_then_show_missing(tmp_path: Path) -> None:
 def test_e2e_run_without_profile_exits_2(tmp_path: Path) -> None:
     result = runner.invoke(app, ["e2e", "run", "--project", str(tmp_path)])
     assert result.exit_code == 2
+
+
+def test_e2e_run_reports_missing_credentials_without_values(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(credentials, "keychain_get", lambda service, account: None)
+    monkeypatch.setenv("SHOP_USER", "hunter2-user")
+    monkeypatch.delenv("SHOP_PW", raising=False)
+    profile = tmp_path / ".voiceqa" / "profile.toml"
+    profile.parent.mkdir()
+    profile.write_text(
+        '[project]\nname = "shop"\n[e2e]\ncommand = "true"\n'
+        '[credentials]\nenv = ["SHOP_USER", "SHOP_PW"]\n'
+    )
+    result = runner.invoke(app, ["e2e", "run", "--project", str(tmp_path)])
+    assert result.exit_code == 1
+    assert "SHOP_USER: env" in result.output
+    assert "SHOP_PW: missing" in result.output
+    assert "never ask for the value in chat" in result.output
+    as_json = runner.invoke(app, ["e2e", "run", "--project", str(tmp_path), "--json"])
+    assert as_json.exit_code == 1
+    assert '"needs_input": "credentials"' in as_json.output
+    assert "hunter2" not in result.output + as_json.output
+
+    monkeypatch.setenv("SHOP_PW", "hunter2-pw")
+    passed = runner.invoke(app, ["e2e", "run", "--project", str(tmp_path)])
+    assert passed.exit_code == 0
+    assert "hunter2" not in passed.output
 
 
 def test_bug_file_rejects_unknown_sink(tmp_path: Path) -> None:

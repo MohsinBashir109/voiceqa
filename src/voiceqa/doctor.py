@@ -9,8 +9,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from voiceqa import chrome, db
+from voiceqa import chrome, credentials, db
 from voiceqa.e2e import check_e2e
+from voiceqa.profile import ProfileError
 
 Status = Literal["ok", "warn", "fail"]
 
@@ -103,6 +104,25 @@ def check_profile(cwd: Path) -> Check:
     return Check("Project profile", "ok", f"{path} parses")
 
 
+def check_credentials(cwd: Path, keychain: credentials.Keychain | None = None) -> Check:
+    # Names and sources only: a value never reaches a check's detail.
+    name = "Credentials"
+    try:
+        found = credentials.for_project(cwd, keychain)
+    except ProfileError as e:
+        return Check(name, "warn", e.problems[0], f"Fix {cwd / PROFILE_FILE}.")
+    except credentials.CredentialsError as e:
+        return Check(name, "warn", str(e), "Fix the credentials file named in [credentials].")
+    if found is None or not found.sources:
+        return Check(name, "ok", "none needed")
+    total = len(found.sources)
+    if found.missing:
+        detail = f"{total - len(found.missing)} of {total} found; missing: "
+        return Check(name, "warn", detail + ", ".join(found.missing), found.fix())
+    shown = ", ".join(f"{key}: {source}" for key, source in found.sources.items())
+    return Check(name, "ok", f"{total} of {total} found ({shown})")
+
+
 def run_checks(cwd: Path | None = None, browser_profile: Path = chrome.PROFILE_DIR) -> list[Check]:
     return [
         check_python(),
@@ -115,6 +135,7 @@ def run_checks(cwd: Path | None = None, browser_profile: Path = chrome.PROFILE_D
         check_profile(cwd or Path.cwd()),
         *db.check_database(cwd or Path.cwd()),
         check_e2e(cwd or Path.cwd()),
+        check_credentials(cwd or Path.cwd()),
     ]
 
 

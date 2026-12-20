@@ -13,7 +13,7 @@ from typing import Any, cast
 
 import pytest
 
-from voiceqa import doctor, mcp_server
+from voiceqa import credentials, doctor, mcp_server
 from voiceqa.capture import Captured, NetworkCall, Screenshot, Step
 from voiceqa.checks import Finding
 from voiceqa.driver import Driver, DriverError
@@ -663,6 +663,41 @@ async def test_run_e2e_returns_totals_and_the_output_on_failure(project: Project
     project.write(".voiceqa/profile.toml", '[project]\nname = "shop"\n')
     none = await project.call("run_e2e")
     assert "has no [e2e] section" in none["error"]
+
+
+async def test_run_e2e_asks_for_missing_credentials_and_never_returns_values(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(credentials, "keychain_get", lambda service, account: None)
+    monkeypatch.delenv("SHOP_E2E_PW", raising=False)
+    project.write(
+        "e2e.py",
+        "import os, sys\n"
+        "print('set' if os.environ.get('SHOP_E2E_PW') else 'unset')\n"
+        "print(os.environ.get('SHOP_E2E_PW'))\n"
+        "sys.exit(1)\n",
+    )
+    project.write(
+        ".voiceqa/profile.toml",
+        f'[project]\nname = "shop"\n[e2e]\ncommand = "{sys.executable} e2e.py"\n'
+        '[credentials]\nenv = ["SHOP_E2E_PW"]\n',
+    )
+    missing = await project.call("run_e2e", project=str(project.root))
+    assert missing["ok"] is False
+    assert missing["needs_input"] == "credentials"
+    assert missing["credentials"] == {
+        "names": ["SHOP_E2E_PW"],
+        "sources": {"SHOP_E2E_PW": "missing"},
+        "missing": ["SHOP_E2E_PW"],
+    }
+    assert "never ask for the value in chat" in missing["fix"]
+
+    monkeypatch.setenv("SHOP_E2E_PW", "hunter2-value")
+    ran = await project.call("run_e2e", project=str(project.root))
+    assert ran["exit_code"] == 1
+    assert ran["output_tail"].splitlines()[0] == "set"
+    assert ran["credentials"]["sources"] == {"SHOP_E2E_PW": "env"}
+    assert "hunter2" not in json.dumps([missing, ran])
 
 
 async def test_report_bug_writes_markdown_and_posts_only_after_allow(

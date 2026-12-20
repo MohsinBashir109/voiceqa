@@ -2,7 +2,7 @@
 
 import re
 import tomllib
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -10,6 +10,8 @@ import tomli_w
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 _ENV_VAR = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+FileKind = Literal["env", "toml", "json", "py"]
 
 
 class ProfileError(Exception):
@@ -27,6 +29,16 @@ def _reject_password(url: str) -> str:
             "contains a password; put the URL in an environment variable and use url_env"
         )
     return url
+
+
+def file_kind(path: str) -> FileKind | None:
+    """How a credentials file is read: .env style, TOML, JSON, or a .py that is never read."""
+    name = PurePosixPath(path).name
+    suffix = PurePosixPath(name).suffix
+    kinds: dict[str, FileKind] = {".toml": "toml", ".json": "json", ".py": "py", ".env": "env"}
+    if suffix not in kinds and (name == ".env" or name.startswith(".env.")):
+        return "env"
+    return kinds.get(suffix)
 
 
 class _Strict(BaseModel):
@@ -111,12 +123,40 @@ class Bugs(_Strict):
         return self
 
 
+class Credentials(_Strict):
+    env: list[str] = []
+    file: str | None = None
+
+    @field_validator("env")
+    @classmethod
+    def _env_var_names(cls, value: list[str]) -> list[str]:
+        for name in value:
+            if not _ENV_VAR.match(name):
+                raise ValueError(f"{name!r} is not an environment variable name")
+        return value
+
+    @field_validator("file")
+    @classmethod
+    def _inside_project(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        path = PurePosixPath(value)
+        if path.is_absolute() or PureWindowsPath(value).is_absolute() or value.startswith("~"):
+            raise ValueError("must be a path inside the project, not an absolute path")
+        if ".." in path.parts or ".." in PureWindowsPath(value).parts:
+            raise ValueError("must be a path inside the project, without ..")
+        if file_kind(value) is None:
+            raise ValueError("must be a .env, .toml, .json or .py file")
+        return value
+
+
 class Profile(_Strict):
     project: Project
     environments: dict[str, Environment] = {}
     database: dict[str, Database] = {}
     e2e: E2E | None = None
     bugs: Bugs = Bugs()
+    credentials: Credentials | None = None
 
 
 def _key_path(loc: tuple[int | str, ...]) -> str:

@@ -20,7 +20,7 @@ from urllib.parse import urljoin
 from mcp.server.fastmcp import FastMCP
 from pydantic import ValidationError
 
-from voiceqa import __version__, doctor, e2e
+from voiceqa import __version__, credentials, doctor, e2e
 from voiceqa.bugs import BugError, BugReport, file_report, write_markdown
 from voiceqa.checks import Finding, apimode, consistency, known, record, rules
 from voiceqa.checks.apimode import PathError, load_api, walk_pages
@@ -61,6 +61,10 @@ _FIXES: tuple[tuple[type[Exception], str], ...] = (
     (KnownAnswerError, "Fix the case in .voiceqa/known-answers/ as described."),
     (BugError, "Fix what the error describes, then call report_bug again."),
     (E2EError, "Fix the [e2e] section of .voiceqa/profile.toml as described."),
+    (
+        credentials.CredentialsError,
+        "Fix the credentials file or the [credentials] section of .voiceqa/profile.toml.",
+    ),
     (ValidationError, "Fix the arguments as described."),
     (StoreError, "Check the project's .voiceqa/runs folder."),
 )
@@ -683,7 +687,29 @@ class Session:
                 f"{root / doctor.PROFILE_FILE} has no [e2e] section",
                 "Add [e2e] with the command that runs the project's tests (voiceqa init finds it).",
             )
-        result = await asyncio.to_thread(e2e.run, root, profile.e2e, test=test)
+        found = None
+        if profile.credentials is not None:
+            found = await asyncio.to_thread(
+                credentials.resolve, profile.credentials, root, profile.project.name
+            )
+            if found.missing:
+                return {
+                    "ok": False,
+                    "needs_input": "credentials",
+                    "error": f"missing credentials: {', '.join(found.missing)}",
+                    "credentials": found.public(),
+                    "fix": found.fix(),
+                }
+        result = await asyncio.to_thread(
+            functools.partial(
+                e2e.run,
+                root,
+                profile.e2e,
+                test=test,
+                env=found.values if found else None,
+                pythonpath=found.pythonpath if found else (),
+            )
+        )
         totals = result.totals
         shown: dict[str, Any] = {
             "ok": result.ok,
@@ -708,6 +734,8 @@ class Session:
             shown["error"] = result.error
         if not result.ok:
             shown["output_tail"] = result.output[-MAX_OUTPUT_CHARS:]
+        if found is not None:
+            shown["credentials"] = found.public()
         return shown
 
     async def report_bug(
@@ -1034,7 +1062,8 @@ def build(make_driver: Callable[[], "Driver"] = _default_driver) -> FastMCP:
         """Run the project's own e2e suite, or one test, with the profile's command.
 
         Returns totals, failures with their messages, artifact paths and, when it fails, the end
-        of its output. It can take minutes.
+        of its output. It can take minutes. With needs_input "credentials", relay the fix to the
+        user and never ask for the value in chat.
         """
         return await session.run_e2e(test, project)
 

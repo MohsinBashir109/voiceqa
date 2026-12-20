@@ -287,3 +287,34 @@ def test_profile_e2e(tmp_path: Path) -> None:
         profile_e2e(tmp_path)
     profile.write_text('[project]\nname = "shop"\n\n[e2e]\ncommand = "npx playwright test"\n')
     assert profile_e2e(tmp_path).command == "npx playwright test"
+
+
+def test_credentials_reach_only_the_subprocess_and_are_masked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PYTHONPATH", "/kept/path")
+    monkeypatch.delenv("SHOP_PW", raising=False)
+    helpers = tmp_path / "helpers"
+    helpers.mkdir()
+    (helpers / "shop_creds.py").write_text("LOADED = True\n")
+    body = (
+        "import os, sys\n"
+        "import shop_creds\n"
+        "print('set' if os.environ.get('SHOP_PW') else 'unset')\n"
+        "print('first' if sys.path[1] == os.environ['PYTHONPATH'].split(os.pathsep)[0] else 'no')\n"
+        "print(os.environ['PYTHONPATH'].split(os.pathsep)[-1])\n"
+        "print('  FAIL  login — got', os.environ['SHOP_PW'])\n"
+        "sys.exit(1)\n"
+    )
+    result = run(
+        tmp_path,
+        E2E(command=_script(tmp_path, body)),
+        env={"SHOP_PW": "hunter2 secret"},
+        pythonpath=[str(helpers)],
+    )
+    lines = result.output.splitlines()
+    assert lines[:3] == ["set", "first", "/kept/path"]
+    assert "hunter2" not in result.output
+    assert REDACTED in lines[3]
+    assert "SHOP_PW" not in os.environ
+    assert os.environ["PYTHONPATH"] == "/kept/path"

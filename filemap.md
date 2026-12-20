@@ -33,7 +33,9 @@ plugin/.mcp.json — registers the voiceqa MCP server (`voiceqa mcp`)
 plugin/skills/voiceqa/SKILL.md — plugin skill: first run, watch, check, e2e, bug path, sign-off, deployed, safety
 src/voiceqa/doctor.py — environment checks with fixes; run_checks() for the CLI and MCP
 tests/test_doctor.py — doctor checks with fakes; CLI exit codes and --json
-src/voiceqa/profile.py — .voiceqa/profile.toml models (strict), load with key-path errors, dump; refuses URLs with passwords
+src/voiceqa/profile.py — .voiceqa/profile.toml models (strict), load with key-path errors, dump; refuses URLs with passwords; [credentials] names and project file
+src/voiceqa/credentials.py — e2e credentials: environment, then Keychain (voiceqa:<project>), then the project file (this or the main checkout, read in place, .py never run); values in memory only; keychain_get/keychain_set (value on stdin)
+tests/test_credentials.py — lookup order, file kinds, .py never imported, main-checkout lookup via git worktree, values hidden, Keychain argv and quoting
 src/voiceqa/init.py — voiceqa init: detect stack, e2e, dev URL, each with its source file:line; database candidates only as a question; write .voiceqa/ and the project skill (.mcp.json only with --mcp)
 src/voiceqa/templates/project-skill.md — template for the project's .claude/skills/voiceqa/SKILL.md
 tests/test_profile.py — profile round trip, strictness, key-path errors, password refusal
@@ -48,7 +50,7 @@ tests/test_store.py — run folder layout, planted-secret scan, index, prune, sy
 src/voiceqa/db.py — the only app-database connection: single-read parser, read-only transactions, loopback allow-list, limits, redacted errors
 tests/test_db.py — SQLite reads; writes refused by parser and database; hosts, schema, limits; live Postgres if VOICEQA_TEST_PG_URL
 src/voiceqa/e2e/results.py — E2E result models; JUnit XML and pass/fail line adapters; scrub, artifact paths
-src/voiceqa/e2e/runner.py — run the profile's e2e command: presets, one-test selection, timeout, capped redacted output
+src/voiceqa/e2e/runner.py — run the profile's e2e command: presets, one-test selection, timeout, capped redacted output; credential env and PYTHONPATH for the subprocess only
 src/voiceqa/e2e/regression.py — conventions for a new test in the project's style; prove_fails_then_passes
 src/voiceqa/e2e/check.py — doctor check: the profile's e2e command can start
 tests/test_e2e_*.py — JUnit and line adapters, runner selection, timeouts, redaction, conventions

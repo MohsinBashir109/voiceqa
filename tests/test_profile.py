@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from voiceqa.profile import Profile, ProfileError, dump, load, loads
+from voiceqa.profile import Profile, ProfileError, dump, file_kind, load, loads
 
 SAMPLE = """
 [project]
@@ -140,3 +140,50 @@ def test_toml_syntax_error_gives_the_line(tmp_path: Path) -> None:
 def test_missing_file(tmp_path: Path) -> None:
     with pytest.raises(ProfileError, match="cannot read"):
         load(tmp_path / "nope.toml")
+
+
+def test_credentials_are_optional_and_round_trip() -> None:
+    assert loads('[project]\nname = "x"\n').credentials is None
+    profile = loads(
+        '[project]\nname = "x"\n[credentials]\nenv = ["E2E_EMAIL", "E2E_PASSWORD"]\n'
+        'file = "e2e/credentials.py"\n'
+    )
+    assert profile.credentials is not None
+    assert profile.credentials.env == ["E2E_EMAIL", "E2E_PASSWORD"]
+    assert loads(dump(profile)) == profile
+
+
+@pytest.mark.parametrize(
+    ("file", "expected"),
+    [
+        ("/etc/creds.toml", "not an absolute path"),
+        ("~/creds.toml", "not an absolute path"),
+        ("../other/.env", "without .."),
+        ("e2e/../../.env", "without .."),
+        ("creds.yaml", "must be a .env, .toml, .json or .py file"),
+    ],
+)
+def test_credentials_file_must_stay_in_the_project(file: str, expected: str) -> None:
+    problems = _problems(f'[project]\nname = "x"\n[credentials]\nfile = "{file}"\n')
+    assert any(p.startswith("profile.toml: credentials.file:") and expected in p for p in problems)
+
+
+@pytest.mark.parametrize(
+    ("file", "kind"),
+    [
+        (".env", "env"),
+        ("e2e/.env.e2e", "env"),
+        ("local.env", "env"),
+        ("creds.toml", "toml"),
+        (".env.json", "json"),
+        ("e2e/credentials.py", "py"),
+        ("creds.yaml", None),
+    ],
+)
+def test_file_kind(file: str, kind: str | None) -> None:
+    assert file_kind(file) == kind
+
+
+def test_credentials_env_names_are_checked() -> None:
+    problems = _problems('[project]\nname = "x"\n[credentials]\nenv = ["OK", "not a name"]\n')
+    assert any("credentials.env:" in p and "'not a name'" in p for p in problems)

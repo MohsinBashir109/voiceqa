@@ -167,10 +167,28 @@ def e2e_run(
     import json
     from dataclasses import asdict
 
-    from voiceqa import e2e
+    from voiceqa import credentials, e2e
 
     try:
-        result = e2e.run(project, e2e.profile_e2e(project), test=test, timeout=timeout)
+        config = e2e.profile_e2e(project)
+        found = credentials.for_project(project)
+    except (e2e.E2EError, credentials.CredentialsError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from None
+    if found is not None and found.missing:
+        status = {"needs_input": "credentials", "credentials": found.public()}
+        typer.echo(json.dumps(status, indent=2) if as_json else found.render())
+        typer.echo(found.fix(), err=True)
+        raise typer.Exit(1)
+    try:
+        result = e2e.run(
+            project,
+            config,
+            test=test,
+            timeout=timeout,
+            env=found.values if found else None,
+            pythonpath=found.pythonpath if found else (),
+        )
     except e2e.E2EError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(2) from None

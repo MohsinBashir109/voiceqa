@@ -8,7 +8,8 @@ import signal
 import subprocess
 import tempfile
 import time
-from dataclasses import dataclass
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO, Literal
 
@@ -22,6 +23,7 @@ from voiceqa.e2e.results import (
     scrub,
 )
 from voiceqa.profile import E2E, ProfileError, load
+from voiceqa.redact import REDACTED
 
 Runner = Literal["playwright", "pytest", "cypress", "custom"]
 
@@ -138,21 +140,30 @@ def run(
     test: str | None = None,
     timeout: float = TIMEOUT,
     output_cap: int = OUTPUT_CAP,
+    env: Mapping[str, str] | None = None,
+    pythonpath: Sequence[str] = (),
 ) -> E2EResult:
-    """Run the e2e command in the project folder and read its results."""
+    """Run the e2e command in the project folder and read its results.
+
+    `env` holds credential values: they reach only the subprocess and are masked in its output.
+    """
     root = project_dir.resolve()
     if not root.is_dir():
         raise E2EError(f"{project_dir} is not a directory")
     command = e2e.command if test is None else with_test(e2e.command, test)
+    secrets = list((env or {}).values())
     # Playwright's HTML reporter otherwise serves the report and waits for Ctrl+C on failure.
-    env = {**os.environ, "PW_TEST_HTML_REPORT_OPEN": "never"}
+    run_env = {**os.environ, **(env or {}), "PW_TEST_HTML_REPORT_OPEN": "never"}
+    if pythonpath:
+        existing = run_env.get("PYTHONPATH")
+        run_env["PYTHONPATH"] = os.pathsep.join([*pythonpath, existing] if existing else pythonpath)
     started, clock = time.time(), time.monotonic()
     with tempfile.TemporaryFile() as out:
         proc = subprocess.Popen(
             command,
             shell=True,
             cwd=root,
-            env=env,
+            env=run_env,
             stdin=subprocess.DEVNULL,
             stdout=out,
             stderr=subprocess.STDOUT,
@@ -165,7 +176,7 @@ def run(
             _stop(proc)
             exit_code = None
         duration = time.monotonic() - clock
-        text = _read_tail(out)
+        text = _mask(_read_tail(out), secrets)
 
     lines = text.splitlines()
     artifacts = artifact_paths(text)
@@ -189,6 +200,17 @@ def run(
         tests = parse_lines(lines, pass_pattern, fail_pattern)
     else:
         adapter = "exit code"
+    if secrets:
+        tests = [
+            replace(
+                t,
+                name=_mask(t.name, secrets),
+                message=_mask(t.message, secrets),
+                output=_mask(t.output, secrets),
+            )
+            for t in tests
+        ]
+        error = _mask(error, secrets)
 
     result = E2EResult(
         ok=False,
@@ -225,6 +247,13 @@ def _stop(proc: subprocess.Popen[bytes]) -> None:
     with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(proc.pid, signal.SIGKILL)
     proc.wait()
+
+
+def _mask(text: str, secrets: Collection[str]) -> str:
+    # Longest first, so a value that contains another is masked whole.
+    for secret in sorted(filter(None, secrets), key=len, reverse=True):
+        text = text.replace(secret, REDACTED)
+    return text
 
 
 def _read_tail(out: IO[bytes]) -> str:
