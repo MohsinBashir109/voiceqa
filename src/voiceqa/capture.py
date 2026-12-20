@@ -119,7 +119,8 @@ class Recorder:
         self.errors: list[PageError] = []
         self.screenshots: list[Screenshot] = []
         self.steps: list[Step] = []
-        self._on_call = on_call
+        # Called as each call ends, which can be after the step it began in was recorded.
+        self.on_call = on_call
         self._open: dict[Request, NetworkCall] = {}
         self._tabs: dict[Page, int] = {}
         self._pending: set[asyncio.Task[None]] = set()
@@ -298,8 +299,8 @@ class Recorder:
         self._done(call)
 
     def _done(self, call: NetworkCall) -> None:
-        if self._on_call is not None:
-            self._on_call(call)
+        if self.on_call is not None:
+            self.on_call(call)
 
     def _on_console(self, message: ConsoleMessage) -> None:
         location = message.location

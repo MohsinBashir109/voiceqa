@@ -152,6 +152,7 @@
       root.append(el("style", "", config.css));
     }
     panel = el("div", "panel");
+    panel.addEventListener("click", (event) => event.stopPropagation());
     root.append(panel);
     document.documentElement.append(host);
     render(view);
@@ -160,6 +161,16 @@
   };
 
   const outside = (event) => event.isTrusted && !view.window && ours() && event.target !== host;
+
+  // A press on the panel must not reach the page or move focus: an open menu would close on it,
+  // and the click the user just allowed would find its target gone.
+  for (const kind of ["pointerdown", "mousedown", "focusin"]) {
+    addEventListener(kind, (event) => {
+      if (!event.isTrusted || !ours() || event.target !== host) return;
+      event.stopImmediatePropagation();
+      if (kind === "mousedown") event.preventDefault();
+    }, true);
+  }
 
   addEventListener("pointerdown", (event) => {
     if (outside(event)) takeOver("click");

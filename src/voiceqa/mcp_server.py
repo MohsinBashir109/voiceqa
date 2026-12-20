@@ -37,7 +37,7 @@ from voiceqa.redact import forget_secrets, redact_json, redact_text, redact_url,
 from voiceqa.store import Outcome, Run, RunStore, StoreError
 
 if TYPE_CHECKING:
-    from voiceqa.capture import Captured, Step
+    from voiceqa.capture import Captured, NetworkCall, Step
     from voiceqa.driver import Driver
 
 DatabaseChoice = Literal["local", "deployed", "none"]
@@ -363,6 +363,7 @@ class Session:
         if self._driver is None:
             made = self._make_driver()
             made.on_step = self._record_step
+            made.recorder.on_call = self._record_landed
             self._driver = made
         return self._driver
 
@@ -404,6 +405,15 @@ class Session:
             current.problems.append(f"step {step.name!r} not recorded: {redact_text(str(e))}")
             return
         current.actions.append({**result, "evidence": [step_file]})
+
+    def _record_landed(self, call: "NetworkCall") -> None:
+        current = self.open
+        if current is None:
+            return
+        try:
+            current.run.finish_call(call)
+        except (StoreError, OSError, ValueError, TypeError) as e:
+            current.problems.append(f"call {call.id} not updated: {redact_text(str(e))}")
 
     def _record_sent(self, current: _OpenRun, name: str, sent: list[dict[str, Any]]) -> list[str]:
         """Keep the requests a check sent as one step; each call gets its api file as `file`."""
@@ -552,10 +562,12 @@ class Session:
         if not maps:
             note = "no field maps in .voiceqa/catalog/fields/, nothing to compare"
             return _results("consistency", [], note=note)
-        calls = [c for c in load_api(current.run.path) if c["file"] not in current.sent_files]
-        latest = _latest_api_files(current.run, current.sent_files)
         read: list[tuple[FieldMap, dict[str, Any], dict[str, list[str]] | None]] = []
+        # Inside reading(): responses still being read have landed and rewritten their files.
         async with self.driver().reading() as page:
+            api = load_api(current.run.path)
+            calls = [c for c in api if c["file"] not in current.sent_files]
+            latest = _latest_api_files(current.run, current.sent_files)
             url = page.url
             for fmap, call, on_screen in _pick_maps(maps, calls, latest, url, screen):
                 texts = await consistency.read_screen(page, fmap.fields) if on_screen else None

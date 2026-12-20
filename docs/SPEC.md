@@ -150,7 +150,9 @@ tools, not through voiceqa.
 While Claude drives, the test browser shows a companion with the current step and the plan.
 The user can take over by clicking or typing in the test browser (the run pauses and Claude
 re-reads the page), stop it with Stop or Esc twice there, or interrupt Claude with Esc in
-Claude Code. Design source: `docs/freefall-study.md`.
+Claude Code. Before each click, type, select or press, a red outline and a pointer mark the
+target (for a key press, the focused element) and stay until the action is done; they take no
+input and move no focus. Design source: `docs/freefall-study.md`.
 
 Companion design (approved 2026-12-20): a 250px panel in the page's bottom-right corner, three
 states. Driving: "Claude is driving", step N of M, the plan as a checklist (done ticked, current
