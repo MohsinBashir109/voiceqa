@@ -176,6 +176,7 @@ async def test_allow_once_from_the_user_proceeds(drv: Driver, site: str) -> None
 
 
 async def test_allow_once_keeps_an_open_popover_open(drv: Driver, site: str) -> None:
+    drv.highlight_seconds = 0.2  # the pointer must not close it either
     assert (await drv.open(f"{site}/menu.html"))["ok"]
     page, cdp = await page_of(drv)
     assert (await drv.click(role="button", name="Clinic"))["ok"]
@@ -188,6 +189,46 @@ async def test_allow_once_keeps_an_open_popover_open(drv: Driver, site: str) -> 
     assert (result["ok"], result["answer"]) == (True, "allow"), result.get("error")
     assert Handler.deletes == ["/api/clinics/7"]
     assert companion.state == "driving"
+
+
+POINTER_ON = """(id) => {
+  const pointer = document.querySelector('[data-voiceqa-highlight] svg');
+  if (!pointer) return false;
+  const at = pointer.getBoundingClientRect();
+  const el = document.getElementById(id).getBoundingClientRect();
+  return el.left <= at.left && at.left <= el.right && el.top <= at.top && at.top <= el.bottom;
+}"""
+
+
+async def pointer_shown(page: Page, element_id: str) -> None:
+    for _ in range(100):
+        if await page.evaluate(POINTER_ON, element_id):
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError(f"no pointer on #{element_id}")
+
+
+async def test_a_pointer_shows_where_the_driver_acts_and_is_gone_after(
+    drv: Driver, site: str
+) -> None:
+    drv.highlight_seconds = 0.5
+    assert (await drv.open(site))["ok"]
+    page, _ = await page_of(drv)
+    outlines = "document.querySelectorAll('[data-voiceqa-highlight]').length"
+
+    clicking = asyncio.ensure_future(drv.click(role="button", name="Nothing"))
+    await pointer_shown(page, "dead")
+    clicked = await clicking
+    assert clicked["ok"]
+    assert "paused" not in clicked  # drawing it is not the user taking over
+    assert await page.evaluate(outlines) == 0
+
+    pressing = asyncio.ensure_future(drv.press("Shift"))  # the clicked button has focus
+    await pointer_shown(page, "dead")
+    pressed = await pressing
+    assert pressed["ok"]
+    assert "paused" not in pressed
+    assert await page.evaluate(outlines) == 0
 
 
 async def test_dont_and_no_answer_refuse(drv: Driver, site: str) -> None:

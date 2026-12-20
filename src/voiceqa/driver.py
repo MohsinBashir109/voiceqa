@@ -49,8 +49,9 @@ LOCK_FILE = "voiceqa-acting.lock"
 _ENTER = frozenset({"Enter", "NumpadEnter"})
 COMPANION_TARGET = "that is voiceqa's companion: only the user answers it, the driver never does"
 # An overlay, not a style on the element: the page's own styles and layout stay untouched.
-# With ms = 0 it stays until _UNHIGHLIGHT: the target of a question the user has not answered.
-_HIGHLIGHT = """(el, ms) => {
+# It stays until _UNHIGHLIGHT, after the action; pointer-events: none keeps input off it.
+_HIGHLIGHT = """(el) => {
+  document.querySelectorAll('[data-voiceqa-highlight]').forEach(n => n.remove());
   const r = el.getBoundingClientRect();
   const box = document.createElement('div');
   box.setAttribute('data-voiceqa-highlight', '');
@@ -60,8 +61,23 @@ _HIGHLIGHT = """(el, ms) => {
     outline: '3px solid #e11d48', borderRadius: '4px',
     pointerEvents: 'none', zIndex: '2147483647',
   });
+  // A pointer with its tip on the centre, where a click lands.
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 16 22');
+  svg.setAttribute('width', '18');
+  svg.setAttribute('height', '24');
+  Object.assign(svg.style, {
+    position: 'absolute', left: `${r.width / 2 + 3}px`, top: `${r.height / 2 + 3}px`,
+    overflow: 'visible',
+  });
+  const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  arrow.setAttribute('d', 'M0 0v17l4.5-4.2 3 6.7 3-1.4-3-6.5H14z');
+  arrow.setAttribute('fill', '#111');
+  arrow.setAttribute('stroke', '#fff');
+  arrow.setAttribute('stroke-width', '1.5');
+  svg.append(arrow);
+  box.append(svg);
   document.documentElement.appendChild(box);
-  if (ms > 0) setTimeout(() => box.remove(), ms);
 }"""
 _UNHIGHLIGHT = (
     "() => document.querySelectorAll('[data-voiceqa-highlight]').forEach(n => n.remove())"
@@ -407,7 +423,7 @@ class Driver:
             return await self._gated(
                 f"press {subject.label}",
                 subject,
-                None,
+                page.locator(":focus").first if focused else None,
                 lambda: page.keyboard.press(key),
                 context=focused,
                 ask=f"Press {key}{on}?",
@@ -621,30 +637,34 @@ class Driver:
             raise DriverError(COMPANION_TARGET)
         if target is not None:
             await self._highlight(target)
-        policy = self._active
-        if policy.dry_run:
+        try:
+            policy = self._active
+            if policy.dry_run:
+                self._verdict = gate.check(policy, subject)
+                if self._verdict.decision == "deny":
+                    raise DriverError(self._verdict.reason)
+                if self._verdict.decision == "allow":
+                    return {"would_do": redact_text(doing)}
+                return {"would_ask": redact_text(self._verdict.reason)}
             self._verdict = gate.check(policy, subject)
-            if self._verdict.decision == "deny":
+            if self._verdict.decision == "needs_confirmation":
+                await self._confirm(subject, target, ask)
+            elif self._verdict.decision != "allow":
                 raise DriverError(self._verdict.reason)
-            if self._verdict.decision == "allow":
-                return {"would_do": redact_text(doing)}
-            return {"would_ask": redact_text(self._verdict.reason)}
-        self._verdict = gate.check(policy, subject)
-        if self._verdict.decision == "needs_confirmation":
-            await self._confirm(subject, target, ask)
-        elif self._verdict.decision != "allow":
-            raise DriverError(self._verdict.reason)
-        # The user may have taken over or stopped while the target was being shown.
-        halted = self.companion.refusal() if self.companion else None
-        if halted:
-            raise DriverError(halted)
-        self._effects = await self._watch_effects()
-        if self.companion is None:
-            await action()
+            # The user may have taken over or stopped while the target was being shown.
+            halted = self.companion.refusal() if self.companion else None
+            if halted:
+                raise DriverError(halted)
+            self._effects = await self._watch_effects()
+            if self.companion is None:
+                await action()
+                return {}
+            async with self.companion.acting(await self._page()):
+                await action()
             return {}
-        async with self.companion.acting(await self._page()):
-            await action()
-        return {}
+        finally:
+            if target is not None:
+                await self._unhighlight(target)
 
     async def _confirm(self, subject: gate.Target, target: Locator | None, ask: str) -> None:
         """The user answers in the companion; anything but Allow once is a refusal."""
@@ -652,15 +672,10 @@ class Driver:
             self._verdict = gate.decide(self._active, subject)
             raise DriverError(self._verdict.reason)
         reason = cast(gate.Verdict, self._verdict).reason
-        page = await self._page()
         if target is not None:
             with contextlib.suppress(PlaywrightError):
-                await target.evaluate(_HIGHLIGHT, 0, timeout=2000)
-        try:
-            answer = await self.companion.confirm(ask)
-        finally:
-            with contextlib.suppress(PlaywrightError):
-                await page.evaluate(_UNHIGHLIGHT)
+                await target.evaluate(_HIGHLIGHT, timeout=2000)
+        answer = await self.companion.confirm(ask)
         self._answer = answer
         if answer != "allow":
             raise DriverError(f"{reason}: not done, {ANSWERS[answer]}")
@@ -817,10 +832,15 @@ class Driver:
             return
         try:
             await target.scroll_into_view_if_needed(timeout=2000)
-            await target.evaluate(_HIGHLIGHT, int(self.highlight_seconds * 1000), timeout=2000)
+            await target.evaluate(_HIGHLIGHT, timeout=2000)
         except PlaywrightError:
             return  # the action itself reports why the element cannot be used
         await asyncio.sleep(self.highlight_seconds)
+
+    async def _unhighlight(self, target: Locator) -> None:
+        # Bounded: after a click that navigates, the old document is gone and so is the overlay.
+        with contextlib.suppress(PlaywrightError, TimeoutError):
+            await asyncio.wait_for(target.page.evaluate(_UNHIGHLIGHT), 2.0)
 
     async def _mask_passwords(self, page: Page, text: str) -> str:
         hidden: set[str] = set()

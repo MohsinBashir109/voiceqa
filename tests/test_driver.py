@@ -56,7 +56,7 @@ class FakeLocator:
             if self.target == "e2" and self.page.unreadable:
                 raise PlaywrightError("detached")
             return self.target in self.page.passwords
-        self.page.actions.append(("highlight", self.target, arg))
+        self.page.actions.append(("highlight", self.target))
         return None
 
     async def click(self, timeout: float) -> None:
@@ -284,7 +284,7 @@ async def test_a_click_reports_what_its_step_caused() -> None:
         "verdict": "allow",
         "no_effect": False,
     }
-    assert page.actions == [("highlight", "e5", 1), ("click", "e5")]
+    assert page.actions == [("highlight", "e5"), ("click", "e5")]
     steps = {c["url"]: c["step"] for c in drv.summary()["calls"]}
     assert steps["http://127.0.0.1:8000/api/before"] is None
     assert steps["http://127.0.0.1:8000/api/items"] == "click e5"
@@ -531,7 +531,7 @@ async def test_a_destructive_click_is_refused_without_the_companion() -> None:
     assert (result["ok"], result["verdict"]) == (False, "deny")
     assert result["error"] == f'button "Delete" reads as "Delete": {NO_COMPANION}'
     assert "no_effect" not in result
-    assert page.actions == [("highlight", "e3", 1)]  # shown to the user, never clicked
+    assert page.actions == [("highlight", "e3")]  # shown to the user, never clicked
 
     ok = await drv.click("e5")  # a plain name inside a risky dialog
     assert "(the dialog it is in)" in ok["error"]
@@ -844,7 +844,7 @@ async def test_allow_once_in_the_companion_lets_a_destructive_click_through() ->
         "allow",
     )
     assert fake.asked == ['Click "Delete" on Order #1042?']
-    assert page.actions == [("highlight", "e3", 1), ("highlight", "e3", 0), ("click", "e3")]
+    assert page.actions == [("highlight", "e3"), ("highlight", "e3"), ("click", "e3")]
     assert windows == [True]  # the click ran inside an action window
     assert fake.window is False
     assert "companion" not in result
