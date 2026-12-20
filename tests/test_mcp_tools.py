@@ -14,7 +14,7 @@ from typing import Any, cast
 import pytest
 
 from voiceqa import credentials, credentials_page, doctor, mcp_server, redact
-from voiceqa.capture import Captured, NetworkCall, Screenshot, Step
+from voiceqa.capture import Captured, NetworkCall, Recorder, Screenshot, Step
 from voiceqa.checks import Finding
 from voiceqa.credentials_page import Submitted
 from voiceqa.driver import Driver, DriverError
@@ -171,6 +171,7 @@ class FakeDriver:
     def __init__(self) -> None:
         self.policy = Policy()
         self.on_step: Any = None
+        self.recorder = Recorder()
         self.page = FakePage()
         self.next_calls: list[NetworkCall] = []
         self.plans: list[list[str]] = []
@@ -424,6 +425,23 @@ async def test_check_consistency_compares_screen_api_and_database(project: Proje
     assert failed["counts"] == {"fail": 1}
     assert failed["findings"][0]["expected"] == {"data.items[0].price": 12.5}
     assert [c["status"] for c in checks_file(started)] == ["pass", "fail"]
+
+
+async def test_check_consistency_reads_a_response_that_landed_after_its_step(
+    project: Project,
+) -> None:
+    await project.start()
+    project.fake.page.texts = {".price": ["$12.50", "$3.00"]}
+    call = api_call("GET", "/api/products?category=books", BOOKS)
+    call.status, call.response_body, call.finished = None, None, None
+    project.fake.next_calls = [call]
+    await project.call("browser_open", url=f"{ORIGIN}/#/products?category=books")
+
+    call.status, call.response_body, call.finished = 200, BOOKS, time.time()
+    assert project.fake.recorder.on_call is not None
+    project.fake.recorder.on_call(call)
+    result = await project.call("check_consistency")
+    assert result["counts"] == {"pass": 1}, result["findings"]
 
 
 async def test_check_consistency_picks_an_api_only_map_from_the_latest_step(

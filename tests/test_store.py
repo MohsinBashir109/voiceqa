@@ -284,6 +284,29 @@ def test_an_ended_run_takes_nothing_more(tmp_path: Path) -> None:
         run.end("passed")
 
 
+def test_a_call_still_in_flight_is_rewritten_when_its_response_lands(tmp_path: Path) -> None:
+    run = RunStore(tmp_path).start("search providers", "dev")
+    call = api_call(status=None, response_headers={}, response_body=None, finished=None)
+    step_file = run.add_step("type in search", dispatched=99.0, calls=[call])
+    api_file = run.path / "api/001-post-api-orders.json"
+    assert json.loads(api_file.read_text())["status"] is None
+
+    landed = api_call()
+    run.finish_call(landed)
+    saved = json.loads(api_file.read_text())
+    assert (saved["status"], saved["response"]["body"]) == (201, {"id": 7, "total": 12.5})
+    assert saved["finished"] is not None
+    assert saved["step"] == step_file
+    assert json.loads((run.path / step_file).read_text())["calls"][0]["status"] == 201
+    assert run.steps[0]["calls"][0]["status"] == 201
+
+    run.finish_call(api_call(at=5.0))  # a call this run never saved is left alone
+    run.end("passed")
+    har = json.loads((run.path / "network.har").read_text())
+    assert har["log"]["entries"][0]["response"]["status"] == 201
+    run.finish_call(landed)  # after the run ended: nothing to rewrite, no error
+
+
 def test_screenshots_must_be_png_and_files_are_copied(tmp_path: Path) -> None:
     run = RunStore(tmp_path).start("goal", "dev")
     source = tmp_path / "shot.png"

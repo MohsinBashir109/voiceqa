@@ -198,6 +198,8 @@ class Run:
         self.steps: list[dict[str, Any]] = []
         self.checks: list[dict[str, Any]] = []
         self._har: list[dict[str, Any]] = []
+        # Calls saved before their response landed: (id, start) -> (step, call, HAR entry, api file)
+        self._in_flight: dict[tuple[Any, Any], tuple[int, int, int, str | None]] = {}
         self._api_count = 0
         self._shot_count = 0
 
@@ -226,9 +228,12 @@ class Run:
         error_list = [_plain(e) for e in errors]
         shots = [self.add_screenshot(s, name) for s in screenshots]
 
-        step_calls = []
+        step_calls: list[dict[str, Any]] = []
         for call in call_list:
             api_file = self._write_api(call, step_file) if self._is_api(call) else None
+            if call.get("finished") is None:
+                where = (number - 1, len(step_calls), len(self._har), api_file)
+                self._in_flight[(call.get("id"), call.get("time"))] = where
             self._har.append(_har_entry(call))
             step_calls.append(
                 {
@@ -266,6 +271,23 @@ class Run:
         self._append_console(name, console_entries, page_errors)
         self.steps.append({"file": step_file, **record})
         return step_file
+
+    def finish_call(self, call: Any) -> None:
+        """Rewrite what add_step saved for a call that was still in flight, now that it ended."""
+        plain = _plain(call)
+        where = self._in_flight.pop((plain.get("id"), plain.get("time")), None)
+        if where is None or self.outcome is not None:
+            return
+        step_index, call_index, har_index, api_file = where
+        step = self.steps[step_index]
+        if api_file is not None:
+            self._write(api_file, _dumps(self._api_record(plain, step["file"])))
+        self._har[har_index] = _har_entry(plain)
+        step["calls"][call_index] |= {
+            "status": plain.get("status"),
+            "failure": _maybe_text(plain.get("failure")),
+        }
+        self._write(step["file"], _dumps({k: v for k, v in step.items() if k != "file"}))
 
     def add_screenshot(self, image: bytes | str | Path, name: str = "screenshot") -> str:
         """Keep a PNG (bytes or a file to copy); returns its path relative to the run folder."""
@@ -388,11 +410,16 @@ class Run:
         method = str(call.get("method", "get"))
         slug = f"{_slug(method, 'get')}-{_slug(_url_path(url), 'root')}"
         rel = f"api/{self._api_count:03d}-{slug}.json"
+        self._write(rel, _dumps(self._api_record(call, step_file)))
+        return rel
+
+    @staticmethod
+    def _api_record(call: Mapping[str, Any], step_file: str) -> dict[str, Any]:
         started, finished = call.get("time"), call.get("finished")
-        record = {
+        return {
             "step": step_file,
-            "method": method,
-            "url": url,
+            "method": str(call.get("method", "get")),
+            "url": _url(str(call.get("url", ""))),
             "resource_type": call.get("resource_type"),
             "status": call.get("status"),
             "started": _iso(started),
@@ -409,8 +436,6 @@ class Run:
                 "body": redact_json(call.get("response_body")),
             },
         }
-        self._write(rel, _dumps(record))
-        return rel
 
     def _append_console(
         self, step: str, console: list[dict[str, Any]], errors: list[dict[str, Any]]

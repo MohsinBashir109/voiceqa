@@ -507,6 +507,7 @@ class Driver:
             if navigate and halted:
                 raise DriverError(halted)
             await self._guard_writes(await self._ensure())
+            await self.recorder.flush()
             yield await self._page()
 
     async def request(self, method: str, url: str, body: Any = None) -> tuple[int, Any]:
