@@ -1,5 +1,6 @@
 """Keep secrets out of everything voiceqa stores, logs or returns."""
 
+import json
 import re
 from collections.abc import Iterable, Mapping
 from typing import Any
@@ -33,21 +34,47 @@ _AUTH_SCHEME = re.compile(r"\b(Bearer|Basic|DPoP)\s+[\w.~+/=-]{8,}", re.IGNORECA
 # The current run's own credential values, in memory only. Shorter ones would mask ordinary text.
 _MIN_SECRET = 4
 _known: set[str] = set()
+_known_pattern: re.Pattern[str] | None = None
+
+
+def _hex(digits: str) -> str:
+    return "".join(f"[{d.upper()}{d}]" if d.isalpha() else d for d in digits)
+
+
+def _char_forms(ch: str) -> str:
+    # Each character as written plain, percent-encoded, form-encoded or JSON-escaped, any hex case.
+    forms = {
+        re.escape(ch),
+        re.escape(json.dumps(ch)[1:-1]),
+        "".join("%" + _hex(f"{b:02x}") for b in ch.encode()),
+    }
+    if ord(ch) < 0x10000:
+        forms.add(r"\\u" + _hex(f"{ord(ch):04x}"))
+    if ch == " ":
+        forms.add(r"\+")
+    if ch == "/":
+        forms.add(r"\\/")
+    return "(?:" + "|".join(sorted(forms)) + ")"
 
 
 def remember_secrets(values: Iterable[str]) -> None:
+    global _known_pattern
     _known.update(v for v in values if len(v) >= _MIN_SECRET)
+    # Longest first, so a value that contains another is masked whole.
+    ordered = sorted(_known, key=len, reverse=True)
+    pattern = "|".join("".join(_char_forms(ch) for ch in value) for value in ordered)
+    _known_pattern = re.compile(pattern) if ordered else None
 
 
 def forget_secrets() -> None:
+    global _known_pattern
     _known.clear()
+    _known_pattern = None
 
 
-def _mask_known(text: str) -> str:
-    # Longest first, so a value that contains another is masked whole.
-    for value in sorted(_known, key=len, reverse=True):
-        text = text.replace(value, REDACTED)
-    return text
+def mask_known(text: str) -> str:
+    """Mask the run's remembered credential values, also URL-encoded or JSON-escaped."""
+    return _known_pattern.sub(REDACTED, text) if _known_pattern else text
 
 
 def is_secret_key(name: str) -> bool:
@@ -57,7 +84,7 @@ def is_secret_key(name: str) -> bool:
 
 def redact_text(text: str) -> str:
     """Mask the run's credential values, JWTs and `Bearer`/`Basic`/`DPoP` credentials."""
-    text = _mask_known(text)
+    text = mask_known(text)
     text = _AUTH_SCHEME.sub(lambda m: f"{m.group(1)} {REDACTED}", text)
     text = _QUERY_PARAM.sub(
         lambda m: f"{m.group(1)}{REDACTED}" if is_secret_key(m.group(2)) else m.group(0), text
@@ -67,7 +94,7 @@ def redact_text(text: str) -> str:
 
 def redact_headers(headers: Mapping[str, str]) -> dict[str, str]:
     return {
-        name: REDACTED if is_secret_key(name) else redact_text(value)
+        mask_known(name): REDACTED if is_secret_key(name) else redact_text(value)
         for name, value in headers.items()
     }
 
@@ -94,12 +121,17 @@ def redact_url(url: str) -> str:
     query = _redact_query(parts.query) if parts.query else ""
     # OAuth implicit flow puts access_token in the fragment.
     fragment = _redact_query(parts.fragment) if "=" in parts.fragment else parts.fragment
-    return urlunsplit((parts.scheme, netloc, parts.path, query, fragment))
+    return mask_known(urlunsplit((parts.scheme, netloc, parts.path, query, fragment)))
 
 
 def redact_json(value: Any) -> Any:
     if isinstance(value, Mapping):
-        return {k: REDACTED if is_secret_key(str(k)) else redact_json(v) for k, v in value.items()}
+        return {
+            (mask_known(k) if isinstance(k, str) else k): (
+                REDACTED if is_secret_key(str(k)) else redact_json(v)
+            )
+            for k, v in value.items()
+        }
     if isinstance(value, list):
         return [redact_json(v) for v in value]
     if isinstance(value, str):

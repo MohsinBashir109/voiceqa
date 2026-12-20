@@ -8,7 +8,7 @@ import signal
 import subprocess
 import tempfile
 import time
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO, Literal
@@ -23,7 +23,7 @@ from voiceqa.e2e.results import (
     scrub,
 )
 from voiceqa.profile import E2E, ProfileError, load
-from voiceqa.redact import REDACTED
+from voiceqa.redact import redact_text, remember_secrets
 
 Runner = Literal["playwright", "pytest", "cypress", "custom"]
 
@@ -145,13 +145,14 @@ def run(
 ) -> E2EResult:
     """Run the e2e command in the project folder and read its results.
 
-    `env` holds credential values: they reach only the subprocess and are masked in its output.
+    `env` holds credential values: they reach only the subprocess and are masked in its output,
+    and in everything voiceqa keeps after it, as remembered secrets.
     """
     root = project_dir.resolve()
     if not root.is_dir():
         raise E2EError(f"{project_dir} is not a directory")
     command = e2e.command if test is None else with_test(e2e.command, test)
-    secrets = list((env or {}).values())
+    remember_secrets((env or {}).values())
     # Playwright's HTML reporter otherwise serves the report and waits for Ctrl+C on failure.
     run_env = {**os.environ, **(env or {}), "PW_TEST_HTML_REPORT_OPEN": "never"}
     if pythonpath:
@@ -176,7 +177,7 @@ def run(
             _stop(proc)
             exit_code = None
         duration = time.monotonic() - clock
-        text = _mask(_read_tail(out), secrets)
+        text = _read_tail(out)
 
     lines = text.splitlines()
     artifacts = artifact_paths(text)
@@ -200,17 +201,18 @@ def run(
         tests = parse_lines(lines, pass_pattern, fail_pattern)
     else:
         adapter = "exit code"
-    if secrets:
-        tests = [
-            replace(
-                t,
-                name=_mask(t.name, secrets),
-                message=_mask(t.message, secrets),
-                output=_mask(t.output, secrets),
-            )
-            for t in tests
-        ]
-        error = _mask(error, secrets)
+    tests = [
+        replace(
+            t,
+            name=redact_text(t.name),
+            file=t.file and redact_text(t.file),
+            message=redact_text(t.message),
+            output=redact_text(t.output),
+        )
+        for t in tests
+    ]
+    # Only the listed paths are masked: the project's own artifact files are never rewritten.
+    artifacts = [redact_text(a) for a in artifacts]
 
     result = E2EResult(
         ok=False,
@@ -223,7 +225,7 @@ def run(
         output=_last(lines, output_cap),
         artifacts=artifacts,
         timed_out=exit_code is None,
-        error=error,
+        error=redact_text(error),
     )
     if exit_code is None:
         result.error = f"stopped after the {timeout:g}s timeout"
@@ -247,13 +249,6 @@ def _stop(proc: subprocess.Popen[bytes]) -> None:
     with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(proc.pid, signal.SIGKILL)
     proc.wait()
-
-
-def _mask(text: str, secrets: Collection[str]) -> str:
-    # Longest first, so a value that contains another is masked whole.
-    for secret in sorted(filter(None, secrets), key=len, reverse=True):
-        text = text.replace(secret, REDACTED)
-    return text
 
 
 def _read_tail(out: IO[bytes]) -> str:

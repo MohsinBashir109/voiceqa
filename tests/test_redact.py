@@ -1,3 +1,9 @@
+import base64
+import json
+import re
+from collections.abc import Iterator
+from urllib.parse import quote, quote_plus
+
 import pytest
 
 from voiceqa.redact import (
@@ -134,3 +140,60 @@ def test_remembered_secrets_are_masked_until_forgotten() -> None:
     finally:
         forget_secrets()
     assert redact_text("hunter2pw") == "hunter2pw"
+
+
+PLANTED = "Pl4nted-s3cret!"
+
+
+@pytest.fixture
+def planted() -> Iterator[str]:
+    from voiceqa.redact import forget_secrets, remember_secrets
+
+    remember_secrets([PLANTED, "pin"])
+    yield PLANTED
+    forget_secrets()
+
+
+def encoded_forms(value: str) -> list[str]:
+    return [
+        value,
+        quote(value),
+        quote(value, safe=""),
+        re.sub(r"%[0-9A-F]{2}", lambda m: m[0].lower(), quote(value, safe="")),
+        quote_plus(value),
+        json.dumps(value)[1:-1],
+        json.dumps(value, ensure_ascii=False)[1:-1],
+    ]
+
+
+@pytest.mark.parametrize("value", [PLANTED, 'a b/é"x\\y'])
+def test_remembered_values_are_masked_in_every_encoding(value: str) -> None:
+    from voiceqa.redact import forget_secrets, remember_secrets
+
+    remember_secrets([value])
+    try:
+        for form in encoded_forms(value):
+            assert redact_text(f"<{form}>") == f"<{REDACTED}>", form
+    finally:
+        forget_secrets()
+
+
+def test_remembered_values_are_masked_in_urls_headers_and_json(planted: str) -> None:
+    encoded = quote(planted, safe="")
+    url = redact_url(f"http://ann:{encoded}@h/reset/{encoded}?q={quote_plus(planted)}#{planted}")
+    assert url == f"http://ann:{REDACTED}@h/reset/{REDACTED}?q={REDACTED}#{REDACTED}"
+    assert planted not in redact_url(f"http://h/p?{planted}=1")
+    basic = base64.b64encode(f"ann:{planted}".encode()).decode()
+    headers = redact_headers(
+        {"X-Note": f"was {planted}", f"X-{planted}": "1", "Authorization": f"Basic {basic}"}
+    )
+    assert headers == {"X-Note": f"was {REDACTED}", f"X-{REDACTED}": "1", "Authorization": REDACTED}
+    assert redact_text(f"X-Fwd: Basic {basic}") == f"X-Fwd: Basic {REDACTED}"
+    assert redact_json({planted: [planted, {"note": encoded}], 1: "ok"}) == {
+        REDACTED: [REDACTED, {"note": REDACTED}],
+        1: "ok",
+    }
+
+
+def test_values_shorter_than_four_characters_are_not_remembered(planted: str) -> None:
+    assert redact_text("pin spinning") == "pin spinning"

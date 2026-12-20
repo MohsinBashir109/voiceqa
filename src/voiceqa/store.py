@@ -11,7 +11,7 @@ import secrets
 import shutil
 import sqlite3
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import asdict, astuple, dataclass, is_dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -19,7 +19,14 @@ from typing import Any, Literal, get_args
 from urllib.parse import parse_qsl
 
 from voiceqa import __version__
-from voiceqa.redact import REDACTED, redact_headers, redact_json, redact_text, redact_url
+from voiceqa.redact import (
+    REDACTED,
+    mask_known,
+    redact_headers,
+    redact_json,
+    redact_text,
+    redact_url,
+)
 
 RUNS_DIR = Path(".voiceqa") / "runs"
 INDEX_NAME = "index.sqlite"
@@ -28,6 +35,7 @@ MAX_BYTES = 2 * 1024**3
 # Same as capture.API_TYPES; capture needs Playwright, the store must not.
 API_TYPES = frozenset({"fetch", "xhr"})
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+TEXT_SUFFIXES = frozenset({".json", ".har", ".md", ".txt", ".log", ".xml"})
 
 Outcome = Literal["passed", "failed", "needs_input", "unverified", "stopped", "error"]
 CheckStatus = Literal["pass", "fail", "warn"]
@@ -110,8 +118,17 @@ def _plain(event: Any) -> dict[str, Any]:
     raise TypeError(f"expected a dataclass or a mapping, got {type(event).__name__}")
 
 
+def _mask_tree(value: Any) -> Any:
+    # Keys and strings only: redact_json would also blank structural keys such as HAR "cookies".
+    if isinstance(value, Mapping):
+        return {mask_known(k) if isinstance(k, str) else k: _mask_tree(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_mask_tree(v) for v in value]
+    return mask_known(value) if isinstance(value, str) else value
+
+
 def _dumps(value: Any) -> str:
-    return json.dumps(value, indent=2, ensure_ascii=False) + "\n"
+    return json.dumps(_mask_tree(value), indent=2, ensure_ascii=False) + "\n"
 
 
 def _folder_size(path: Path) -> int:
@@ -267,7 +284,8 @@ class Run:
         self.ended = _now()
         self._write_run_json()
         self._write("network.har", _dumps(_har(self._har)))
-        self._write("report.md", self._report())
+        self._write("report.md", mask_known(self._report()))
+        self._mask_folder()
         size = _folder_size(self.path)
         self.store._index_upsert(self._info(size))
         return self._info(size)
@@ -291,11 +309,30 @@ class Run:
             self.started,
             self.ended,
             self.outcome,
-            self.goal,
-            self.environment,
+            mask_known(self.goal),
+            mask_known(self.environment),
             size,
             self.path,
         )
+
+    def _mask_folder(self) -> None:
+        """Rewrite text files holding a value remembered after they were written; PNGs stay."""
+        for root, _dirs, files in os.walk(self.path):
+            for name in files:
+                path = Path(root) / name
+                if path.suffix not in TEXT_SUFFIXES or path.is_symlink():
+                    continue
+                # surrogateescape keeps bytes that are not UTF-8 as they were.
+                text = path.read_text(encoding="utf-8", errors="surrogateescape")
+                masked = mask_known(text)
+                # Valid JSON is masked value by value, so a match cannot split an escape.
+                if path.suffix in (".json", ".har"):
+                    with suppress(ValueError):
+                        tree = json.loads(text)
+                        masked = text if _mask_tree(tree) == tree else _dumps(tree)
+                if masked != text:
+                    rel = path.relative_to(self.path).as_posix()
+                    self._write(rel, masked.encode("utf-8", errors="surrogateescape"))
 
     def _require_open(self) -> None:
         if self.outcome is not None:
@@ -613,6 +650,8 @@ class RunStore:
         if self.index_path.is_symlink():
             raise StoreError(f"{self.index_path} is a symlink")
         with closing(sqlite3.connect(self.index_path, timeout=5)) as db, db:
+            # A replaced row's old goal could otherwise stay readable in the file's free pages.
+            db.execute("PRAGMA secure_delete = ON")
             db.execute(_SCHEMA)
             yield db
 

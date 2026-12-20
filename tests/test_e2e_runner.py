@@ -1,14 +1,17 @@
+import json
 import os
 import shlex
 import sys
 import time
+from dataclasses import asdict
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
 from voiceqa.e2e import E2EError, detect_runner, profile_e2e, render, run, with_test
 from voiceqa.profile import E2E
-from voiceqa.redact import REDACTED
+from voiceqa.redact import REDACTED, remember_secrets
 
 FIXTURES = Path(__file__).parent / "fixtures" / "e2e"
 PYTHON = shlex.quote(sys.executable)
@@ -318,3 +321,40 @@ def test_credentials_reach_only_the_subprocess_and_are_masked(
     assert REDACTED in lines[3]
     assert "SHOP_PW" not in os.environ
     assert os.environ["PYTHONPATH"] == "/kept/path"
+
+
+PLANTED = "Pl4nted-s3cret!"
+
+
+def test_remembered_and_given_values_never_reach_the_result(tmp_path: Path) -> None:
+    remember_secrets([PLANTED])
+    encoded = quote(PLANTED, safe="")
+    xml = (
+        f'<testsuite name="s" file="e2e/{encoded}.spec.ts">'
+        f'<testcase name="login as {PLANTED}" classname="c">'
+        f'<failure message="typed {PLANTED}">got Given-pw-42 back</failure>'
+        f"<system-out>[[ATTACHMENT|test-results/{encoded}/shot.png]]</system-out>"
+        "</testcase></testsuite>"
+    )
+    junit = tmp_path / "junit.xml"
+    body = (
+        "import os, sys\n"
+        f"open('junit.xml', 'w').write({xml!r})\n"
+        f"print('artifacts: out/{encoded}/trace.zip')\n"
+        f"print('typed {PLANTED} then', os.environ['SHOP_PW'])\n"
+        "sys.exit(1)\n"
+    )
+    result = run(
+        tmp_path,
+        E2E(command=_script(tmp_path, body), results="junit", junit_path="junit.xml"),
+        env={"SHOP_PW": "Given-pw-42"},
+    )
+
+    assert result.totals.failures == 1
+    shown = json.dumps(asdict(result)) + render(result)
+    for value in (PLANTED, encoded, "Given-pw-42"):
+        assert value not in shown, value
+    assert result.failures[0].name == f"login as {REDACTED}"
+    assert f"test-results/{REDACTED}/shot.png" in result.artifacts
+    # The project's own files are evidence it owns: voiceqa leaves them as written.
+    assert PLANTED in junit.read_text()

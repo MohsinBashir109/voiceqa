@@ -1,7 +1,9 @@
 import json
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import quote, quote_plus
 
 import pytest
 from playwright.async_api import BrowserContext, ConsoleMessage, Page, Request, WebError
@@ -16,7 +18,7 @@ from voiceqa.capture import (
     Screenshot,
     Step,
 )
-from voiceqa.redact import REDACTED
+from voiceqa.redact import REDACTED, forget_secrets, remember_secrets
 
 
 def call(at: float, url: str = "http://127.0.0.1/api/x") -> NetworkCall:
@@ -326,3 +328,62 @@ async def test_keep_bodies_asks_chrome_and_tolerates_closed_tabs() -> None:
     await rec.flush()
     assert page.cdp is not None
     assert [method for method, _ in page.cdp.sent] == ["Network.configureDurableMessages"]
+
+
+PLANTED = "Pl4nted-s3cret!"
+
+
+@pytest.fixture
+def planted() -> Iterator[str]:
+    remember_secrets([PLANTED])
+    yield PLANTED
+    forget_secrets()
+
+
+async def test_remembered_values_never_reach_a_recorded_call(planted: str) -> None:
+    encoded = quote(planted, safe="")
+    rec = Recorder()
+    login = FakeRequest(
+        f"http://127.0.0.1/api/login/{encoded}?q={quote_plus(planted)}&page=2",
+        method="POST",
+        headers={"content-type": "application/json", "x-note": planted},
+        post_data_buffer=json.dumps({"user": "ann", "note": planted, "enc": encoded}).encode(),
+        reply=FakeResponse(
+            200, {"content-type": "application/json"}, b'{"echo": "%s"}' % encoded.encode()
+        ),
+    )
+    form = FakeRequest(
+        "http://127.0.0.1/login",
+        method="POST",
+        resource_type="document",
+        headers={"content-type": "application/x-www-form-urlencoded"},
+        post_data_buffer=f"user=ann&pw={quote_plus(planted)}".encode(),
+    )
+    failed = FakeRequest("http://127.0.0.1/api/x", failure=f"net::ERR at {planted}")
+    for fake in (login, form):
+        rec._on_request(as_request(fake))
+        await rec._on_finished(as_request(fake))
+    rec._on_request(as_request(failed))
+    rec._on_failed(as_request(failed))
+
+    text = json.dumps(rec.summary())
+    for form_of_value in (planted, encoded, quote_plus(planted)):
+        assert form_of_value not in text
+    assert rec.calls[0].request_body == {"user": "ann", "note": REDACTED, "enc": REDACTED}
+    assert rec.calls[1].request_body is None  # form bodies are never kept
+    assert rec.calls[2].failure == f"net::ERR at {REDACTED}"
+
+
+def test_remembered_values_never_reach_console_or_page_errors(planted: str) -> None:
+    rec = Recorder()
+    rec._on_console(
+        cast(
+            ConsoleMessage,
+            FakeConsole("error", f"login {planted}", {"url": f"http://h/a.js?v={planted}"}),
+        )
+    )
+    error = FakeJsError(f"bad {quote(planted)}", f"at {json.dumps(planted)}")
+    rec._on_weberror(cast(WebError, FakeWebError(error)))
+    assert planted not in json.dumps(rec.summary())
+    assert rec.console[0].text == f"login {REDACTED}"
+    assert rec.errors[0].message == f"bad {REDACTED}"

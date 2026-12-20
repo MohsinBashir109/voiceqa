@@ -4,12 +4,15 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, quote_plus
 
 import pytest
+from typer.testing import CliRunner
 
 from voiceqa import __version__
 from voiceqa.capture import ConsoleEntry, NetworkCall, PageError
-from voiceqa.redact import REDACTED
+from voiceqa.cli import app as cli_app
+from voiceqa.redact import REDACTED, remember_secrets
 from voiceqa.store import INDEX_NAME, PNG_SIGNATURE, RUNS_DIR, RunStore, StoreError
 
 PNG = PNG_SIGNATURE + b"fake image data"
@@ -395,3 +398,67 @@ def test_urls_already_redacted_or_malformed_are_stored_safely(tmp_path: Path) ->
     assert step["calls"][0]["api"] == "api/001-post-api-me.json"
     assert step["console"][0]["text"] == f"bad http://[oops/x?{REDACTED}"
     assert "leak-me-planted" not in all_text(run.path)
+
+
+PLANTED = "Pl4nted-s3cret!"
+
+
+def planted_forms() -> list[bytes]:
+    forms = [PLANTED, quote(PLANTED), quote(PLANTED, safe=""), quote_plus(PLANTED)]
+    return [form.encode() for form in forms]
+
+
+def test_remembered_values_never_reach_a_run_folder_or_the_index(tmp_path: Path) -> None:
+    store = RunStore(tmp_path)
+    run = store.start(f"log in as ann with {PLANTED}", "dev")
+    # Written before the value is known: end() must clean these too.
+    run.add_step(
+        "type the password",
+        dispatched=1.0,
+        console=[ConsoleEntry(1.0, 1, "log", f"typed {PLANTED}", "app.js:1")],
+    )
+    (run.path / "e2e").mkdir()
+    (run.path / "e2e" / "output.txt").write_text(f"login as ann {PLANTED}\n")
+    (run.path / "e2e" / "junit.xml").write_text(f'<testcase name="{quote(PLANTED)}"/>\n')
+    (run.path / "snapshot.json").write_text(json.dumps({"title": f"Hi {PLANTED}"}))
+    (run.path / "partial.json").write_text(f'{{"cut": "{PLANTED}')
+
+    remember_secrets([PLANTED])
+    encoded = quote(PLANTED, safe="")
+    login = api_call(
+        url=f"http://127.0.0.1/api/login/{encoded}?q={quote_plus(PLANTED)}&page=2",
+        request_headers={"content-type": "application/json", "x-note": PLANTED},
+        request_body={"note": PLANTED, "form": f"user=ann&pw={quote_plus(PLANTED)}"},
+        response_body={"echo": encoded},
+        failure=f"net::ERR {PLANTED}",
+    )
+    run.add_step(
+        f"log in with {PLANTED}",
+        dispatched=2.0,
+        calls=[login],
+        console=[ConsoleEntry(2.0, 1, "error", f"GET /x?v={encoded}", f"http://h/{PLANTED}.js")],
+        errors=[PageError(2.0, 1, f"bad {PLANTED}", f"at {encoded}")],
+        screenshots=[PNG],
+        error=f"refused {PLANTED}",
+    )
+    run.add_check("login", "fail", expected=PLANTED, actual={PLANTED: encoded}, evidence=[PLANTED])
+    info = run.end("failed", f"done with {PLANTED}")
+
+    folder = tmp_path / RUNS_DIR
+    files = [p for p in folder.rglob("*") if p.is_file()]
+    assert folder / INDEX_NAME in files
+    blob = b"\n".join(p.read_bytes() for p in files)
+    assert REDACTED.encode() in blob
+    for form in planted_forms():
+        assert form not in blob, form
+        assert form.decode() not in "\n".join(map(str, files))
+    json.loads((run.path / "network.har").read_text())
+    assert info.goal == f"log in as ann with {REDACTED}"
+    assert store.list()[0].goal == info.goal
+
+    shown = CliRunner().invoke(cli_app, ["runs", "show", run.id, "-C", str(tmp_path)])
+    listed = CliRunner().invoke(cli_app, ["runs", "list", "-C", str(tmp_path)])
+    assert shown.exit_code == listed.exit_code == 0
+    assert REDACTED in shown.output
+    for form in planted_forms():
+        assert form.decode() not in shown.output + listed.output

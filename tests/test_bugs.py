@@ -1,6 +1,7 @@
 import subprocess
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 from pydantic import ValidationError
@@ -17,6 +18,7 @@ from voiceqa.bugs import (
     write_markdown,
 )
 from voiceqa.profile import Bugs
+from voiceqa.redact import REDACTED, remember_secrets
 
 JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl"
 
@@ -257,4 +259,49 @@ def test_file_report_uses_profile(written: Path, fake_run: FakeRun) -> None:
     assert plan.argv[-2:] == ["--label", "qa"]
     with pytest.raises(BugError, match=r"needs bugs\.command"):
         file_report("command", written, written.parent, Bugs())
+    assert fake_run.calls == []
+
+
+PLANTED = "Pl4nted-s3cret!"
+
+
+def test_remembered_values_never_reach_any_sink(tmp_path: Path, fake_run: FakeRun) -> None:
+    remember_secrets([PLANTED])
+    encoded = quote(PLANTED, safe="")
+    report = _report(
+        title=f"Login fails for {PLANTED}",
+        summary=f"Typed {PLANTED}",
+        steps=[f"Open /login?pw={encoded}", f"Type {PLANTED}"],
+        expected=f"no {PLANTED}",
+        actual=f"saw {encoded}",
+        environment=f"dev, http://ann:{encoded}@localhost:8000",
+    )
+    written = write_markdown(report, tmp_path)
+    assert written.path is not None
+    fake_run.result = (0, f"https://github.com/o/r/issues/7 {PLANTED}\n", "")
+    results = [
+        file_github(written.path, tmp_path),
+        file_github(written.path, tmp_path, confirmed=True),
+        file_command(written.path, tmp_path, "tracker --title {title} --file {report}"),
+        file_command(
+            written.path, tmp_path, "tracker --title {title} --file {report}", confirmed=True
+        ),
+    ]
+
+    shown = written.path.read_text() + str(written.path)
+    shown += "".join(f"{r.argv} {r.output}" for r in results)
+    shown += "".join(str(argv) for argv, _ in fake_run.calls)
+    for value in (PLANTED, encoded):
+        assert value not in shown
+    assert read_title(written.path) == f"Login fails for {REDACTED}"
+
+
+def test_report_holding_a_remembered_value_is_never_sent(tmp_path: Path, fake_run: FakeRun) -> None:
+    report = tmp_path / "hand.md"
+    report.write_text(f"# Leak\n\npassword was {PLANTED}\n")
+    remember_secrets([PLANTED])
+    with pytest.raises(BugError, match="secrets"):
+        file_github(report, tmp_path, confirmed=True)
+    with pytest.raises(BugError, match="secrets"):
+        file_command(report, tmp_path, "tracker {report}", confirmed=True)
     assert fake_run.calls == []

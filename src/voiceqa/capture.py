@@ -286,7 +286,7 @@ class Recorder:
                     call.response_body = _json_body(await response.body(), content_type)
         except PlaywrightError as e:
             # The page navigated or closed and Chrome dropped the body: keep the call, note why.
-            call.body_error = _first_line(e)
+            call.body_error = redact_text(_first_line(e))
         self._done(call)
 
     def _on_failed(self, request: Request) -> None:
@@ -294,7 +294,7 @@ class Recorder:
         if call is None:
             return
         call.finished = time.time()
-        call.failure = request.failure or "failed"
+        call.failure = redact_text(request.failure or "failed")
         self._done(call)
 
     def _done(self, call: NetworkCall) -> None:

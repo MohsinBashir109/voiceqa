@@ -240,6 +240,17 @@ The run's actual credential values are replaced with the redaction marker in HAR
 console, page errors, e2e output, bug reports and anything else voiceqa stores or returns.
 Verify: a planted value never appears in a run folder or a tool result.
 
+## 33. Runs on the Desktop with an HTML viewer (Careful) [approved 2026-12-20; after 31, 32]
+Run evidence moves out of the project to `~/Desktop/voiceqa-runs/<project>/<run-id>/` (project
+name from the profile, else the folder), index per project; `VOICEQA_RUNS_DIR` overrides the
+root. Nothing is created under `<project>/.voiceqa/runs`; old runs there are left and the doctor
+mentions them; the doctor warns when the Desktop syncs to iCloud. A static `index.html` plus a
+page per run (steps, screenshots, checks, API calls, console errors, report.md), inline CSS,
+works from file://, every value escaped; regenerated at run end and after prune; run_end and
+run_summary return the run page path. Init stops writing `.voiceqa/.gitignore`; README,
+filemap, CHANGELOG updated. Verify: unit tests for root, sections, escaping; a live run on the
+example shop leaves nothing in the project and shows in index.html. Own commit.
+
 ## 23. Publish
 Only after the user's explicit yes at that moment: create the GitHub repo under the user's
 account, push, tag, release to PyPI via Trusted Publishing.
