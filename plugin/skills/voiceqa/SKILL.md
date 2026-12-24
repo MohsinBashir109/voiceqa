@@ -68,7 +68,8 @@ Always:
    - Field maps, `.voiceqa/catalog/fields/<screen>.toml`: `name`, `request` (regex on
      "METHOD /path"), `url` (regex on the screen URL), and `[[fields]]` with `name`, `selector`
      or `label`, `api` (path like `data.items[*].price`), `format` (number, percent, currency,
-     date, text), and `sql` with `params` when the schema shows the column.
+     date, text), and `sql` with `params` when the schema shows the column. A price adds
+     `currency_api` or, if the user said it, `currency = "USD"`; `number_style = "1.234,56"`.
    - Rules, `.voiceqa/catalog/rules/<area>.toml`: `[[rules]]` with `id`, `statement`,
      `status = "proposed"`, `scope`, and `[rules.check]` of type unique, equals, subset,
      same_set, range, cross_total, forbidden or status. Every new rule is proposed.
@@ -105,8 +106,7 @@ Always:
       snapshot shows, `browser_click(role="button", name="Save order")`;
       `browser_type(ref="e7", text="books", submit=True)`, `browser_select(ref="e3",
       option="books")`, `browser_press(key="Enter")`. Before a check on a screen that loads
-      data, `browser_wait(text="Total")` for a word on it. `browser_screenshot()` when a picture
-      helps.
+      data, `browser_wait(text="Total")` for a word on it. `browser_screenshot()` for a picture.
    4. Read the result before anything else:
       - `paused` or `user_took_over`: the user has the browser. `browser_snapshot()`, say in one
         sentence what changed, and wait. Call `browser_resume()` only after they say continue.
@@ -132,8 +132,9 @@ Always:
    | a calculation the user cares about | `check_known()` or `check_known(case_id="order-discount")` |
    | a value you need from the database | `db_query(sql="SELECT total_cents FROM orders WHERE id = :id", params={"id": 3})` |
 
+   A "can't tell" warning is neither a pass nor a bug: show both values, let the user decide.
    A result with a `note` and no findings checked nothing (no field map, no case): say so, never
-   call it a pass. `run_summary()` lists every step's calls if you need to look back.
+   call it a pass. `run_summary()` lists every step's calls.
 5. If the user changes the plan, `run_plan(steps=[...])` with the new list and go on.
 6. `run_end(outcome="failed", summary="...")`. outcome: `passed` (checks ran, none failed),
    `failed`, `needs_input`, `unverified` (steps ran, no check proved anything), `stopped`,
@@ -142,9 +143,8 @@ Always:
 
 ## 3. Typed check
 
-`/voiceqa check <flow>`: the same as Watch, built from the typed flow (a screen, a feature) with
-no waiting for speech. Stop only for `paused`, `stopped`, a confirmation or the database
-question.
+`/voiceqa check <flow>`: the same as Watch, built from the typed flow, with no waiting for
+speech. Stop only for `paused`, `stopped`, a confirmation or the database question.
 
 ## 4. E2E
 

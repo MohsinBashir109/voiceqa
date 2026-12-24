@@ -49,6 +49,12 @@ SHOP = ROOT / "examples" / "shop"
         (" 1 234 ", "text", "1 234"),
         ("\u22125", "number", Decimal(-5)),
         ("$1,234", "currency", Decimal(1234)),
+        ("₹1,25,000", "currency", Decimal(125000)),
+        ("₹12,34,567.50", "currency", Decimal("1234567.50")),
+        ("1,25,000", "number", Decimal(125000)),
+        ("CA$12.00", "currency", Decimal("12.00")),
+        ("Rs. 1,250", "currency", Decimal(1250)),
+        ("$.50", "currency", Decimal("0.50")),
         ("USD 12.00", "currency", Decimal("12.00")),
         ("€5", "currency", Decimal(5)),
         ("($1,234.00)", "currency", Decimal("-1234.00")),
@@ -78,6 +84,7 @@ def test_normalize(value: Any, fmt: Any, expected: Any) -> None:
     [
         ("1,23", "number"),
         ("12,00 EUR", "currency"),
+        ("1,2,345", "currency"),
         ("12 items", "number"),
         ("abc", "currency"),
         ("$", "currency"),
@@ -132,6 +139,9 @@ def test_normalize_refuses_what_it_cannot_read(value: Any, fmt: Any) -> None:
         ("$1.00", 1.005, "currency", 0, True),
         ("$10.00", "$10.02", "currency", 0, False),
         ("$10.00", "$10.02", "currency", 0.05, True),
+        ("₹125", "$125", "currency", 0, False),
+        ("$125", "125 CAD", "currency", 0, True),
+        ("$125", "125 EUR", "currency", 0, False),
         # dates: ISO vs shown, resolution, tolerance in seconds
         ("2026-12-03T11:15:00Z", "2026-12-03", "date", 0, True),
         ("Dec 3, 2026", "2026-12-03T11:15:00Z", "date", 0, True),
@@ -170,6 +180,95 @@ def test_agree_reads_a_zoneless_screen_time_as_the_browser_local_time() -> None:
     stored = dt.datetime(2026, 12, 3, 11, 15, tzinfo=dt.UTC)
     local = stored.astimezone().replace(tzinfo=None)
     assert agree(local.strftime("%m/%d/%Y, %I:%M %p"), stored.isoformat(), "date")
+
+
+# --- prices on the screen ------------------------------------------------------------------
+
+
+def _price(screen: str, body: dict[str, Any], **options: Any) -> Finding:
+    field = MappedField(name="Total", label="Total", api="total", format="currency", **options)
+    fmap = FieldMap(name="Cart", request="GET /api/cart", fields=[field])
+    (finding,) = evaluate(fmap, body, screen={"Total": screen})
+    return finding
+
+
+@pytest.mark.parametrize(
+    ("screen", "total", "code", "options", "status", "says"),
+    [
+        ("₹1,25,000", 125000, "INR", {}, "pass", ""),
+        ("₹125", 125, "USD", {}, "fail", "wrong currency, expected USD"),
+        ("$196", 218, "USD", {}, "fail", "differ"),
+        ("$125", 125, None, {}, "pass", "currency not checked"),
+        ("125", 125, "USD", {}, "pass", "currency not checked"),
+        ("$125", 125, "CAD", {}, "pass", ""),
+        ("$125", 125, "cad", {}, "pass", ""),
+        ("$100", 92, "EUR", {}, "warn", "may be converted"),
+        # what the user said counts only when the API sends no currency
+        ("₹125", 125, None, {"currency": "USD"}, "fail", "wrong currency"),
+        ("₹125", 125, "INR", {"currency": "USD"}, "pass", ""),
+        # dot and comma swapped
+        ("1.250 €", 1250, "EUR", {}, "warn", "number_style"),
+        ("1.250 €", 1.25, "EUR", {}, "warn", "number_style"),
+        ("1.250 €", 999, "EUR", {}, "fail", "differ"),
+        ("1.250,00 €", 1250, "EUR", {}, "warn", "number_style"),
+        ("1.250,00 €", 999, "EUR", {}, "fail", "differ"),
+        ("1.250,00 €", 1250, "EUR", {"number_style": "1.234,56"}, "pass", ""),
+        ("1 250,00 €", 1250, "EUR", {"number_style": "1.234,56"}, "pass", ""),
+        ("1.250 €", 1250, "EUR", {"number_style": "1.234,56"}, "pass", ""),
+        ("1.250 €", 1.25, "EUR", {"number_style": "1.234,56"}, "fail", "differ"),
+        ("$1.250", 1.25, "USD", {"number_style": "1,234.56"}, "pass", ""),
+        ("$1,250", 1.25, "USD", {}, "fail", "differ"),
+        # number-like but unreadable is unclear; words where a price belongs are a bug
+        ("1'250.00 CHF", 1250, "CHF", {}, "warn", "cannot read"),
+        ("1.250 €", 1250, "USD", {}, "warn", "expected USD"),
+        ("$NaN", 125, "USD", {}, "fail", "differ"),
+    ],
+)
+def test_price_on_the_screen(
+    screen: str, total: float, code: str | None, options: dict[str, Any], status: str, says: str
+) -> None:
+    found = _price(screen, {"total": total, "currency": code}, currency_api="currency", **options)
+    assert found.status == status, found.message
+    assert says in found.message
+    if status == "warn":
+        assert "can't tell" in found.message
+    if not says:
+        assert "currency not checked" not in found.message
+
+
+def test_a_missing_api_currency_is_reported_as_not_checked() -> None:
+    found = _price("$125", {"total": 125}, currency_api="currency")
+    assert (found.status, "currency not checked" in found.message) == ("pass", True)
+
+
+def test_a_plain_number_with_three_decimals_still_passes() -> None:
+    field = MappedField(name="Weight", label="Weight", api="weight", format="number")
+    fmap = FieldMap(name="Item", request="GET /api/item", fields=[field])
+    assert evaluate(fmap, {"weight": 1.25}, screen={"Weight": "1.250"})[0].status == "pass"
+    assert evaluate(fmap, {"weight": 1250}, screen={"Weight": "1.250"})[0].status == "warn"
+
+
+def test_each_row_is_checked_against_its_own_currency() -> None:
+    field = MappedField(
+        name="Price",
+        selector="td",
+        api="items[*].price",
+        format="currency",
+        currency_api="items[*].currency",
+    )
+    fmap = FieldMap(name="List", request="GET /api/items", fields=[field])
+    body = {"items": [{"price": 5, "currency": "EUR"}, {"price": 7, "currency": "USD"}]}
+    assert evaluate(fmap, body, screen={"td": ["€5", "$7"]})[0].status == "pass"
+    wrong = evaluate(fmap, body, screen={"td": ["€5", "€7"]})[0]
+    assert wrong.status == "fail"
+    assert wrong.actual == {"items[1].price": "€7"}
+
+
+def test_a_clear_failure_and_an_unclear_value_are_both_reported() -> None:
+    field = MappedField(name="Price", selector="td", api="items[*]", format="currency")
+    fmap = FieldMap(name="List", request="GET /api/items", fields=[field])
+    found = evaluate(fmap, {"items": [5, 1250]}, screen={"td": ["€6", "€1.250"]})
+    assert [f.status for f in found] == ["fail", "warn"]
 
 
 # --- paths and field maps ------------------------------------------------------------------
@@ -255,6 +354,11 @@ def test_loads_a_field_map() -> None:
         ({"api": "data.total", "params": {"order_id": "data.items[*].id"}}, "needs a [*] api"),
         ({"format": "money"}, "Input should be"),
         ({"tolerance": -1}, "greater than or equal to 0"),
+        ({"number_style": "european"}, "Input should be"),
+        ({"format": "currency", "currency": "dollars"}, "should match pattern"),
+        ({"currency": "USD"}, 'needs format = "currency"'),
+        ({"currency_api": "data.currency"}, 'needs format = "currency"'),
+        ({"format": "currency", "currency_api": "data..x"}, "not a path"),
         ({"colour": "red"}, "Extra inputs are not permitted"),
     ],
 )
@@ -410,7 +514,9 @@ def test_everything_agrees(order_map: FieldMap, shop_db: ReadOnlyDatabase) -> No
     findings = evaluate(order_map, RESPONSE, screen=SCREEN, db=shop_db, evidence=EVIDENCE)
     assert [f.status for f in findings] == ["pass", "pass", "pass"]
     assert findings[0].message == "Order: Quantity: screen = API = database (2 values)"
-    assert findings[2].message == "Order: Total: screen = API = database (1 value)"
+    assert findings[2].message == (
+        "Order: Total: screen = API = database (1 value, currency not checked)"
+    )
     assert all(f.check == "consistency" and f.evidence == EVIDENCE for f in findings)
 
 
