@@ -15,6 +15,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `run_summary` return `page` and `index`; `voiceqa runs show` prints the page.
 - Doctor: mentions runs an older version left in `.voiceqa/runs/` (never deletes them) and warns
   when the Desktop syncs to iCloud.
+- Field maps: `number_style` ("1,234.56" or "1.234,56") says how a screen writes numbers;
+  `currency_api` (a path in the response) or `currency` ("USD") says which currency to expect.
+
+### Fixed
+
+- Prices grouped the Indian way (₹1,25,000) are read, not reported as mismatches.
+- A wrong currency (₹125 for 125 USD) fails; before, the symbol was ignored. When the currency
+  cannot be checked, the passing finding says so.
+- A number that reads two ways (1.250 €) is a "can't tell" warning, not a pass or a failure.
 
 ### Changed
 

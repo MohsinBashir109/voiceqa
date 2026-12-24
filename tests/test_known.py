@@ -245,6 +245,20 @@ async def test_tolerance(value: Any, tolerance: float, status: str) -> None:
     assert finding.status == status
 
 
+@pytest.mark.parametrize(
+    ("signed", "answered", "status"),
+    [
+        ("₹1,25,000", 125000, "pass"),
+        ("₹125", "$125", "fail"),
+    ],
+)
+async def test_currencies_compare_like_consistency(signed: str, answered: Any, status: str) -> None:
+    expected = [{"api": "data.total", "value": signed, "format": "currency"}]
+    case = Case.model_validate(_case(expected=expected))
+    (finding,) = await run_case(case, FakeFetch({"data": {"total": answered}}), Policy())
+    assert finding.status == status
+
+
 async def test_dates_and_percent_units_compare_like_consistency() -> None:
     expected = [
         {"api": "data.day", "value": dt.date(2026, 12, 1), "format": "date"},

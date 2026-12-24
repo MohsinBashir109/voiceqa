@@ -281,6 +281,26 @@ def test_shown_catches_a_truncated_price_and_a_missing_row() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("price", "api", "status"),
+    [
+        ("₹1,25,000", 125000, "pass"),
+        ("12 in stock", 12, "pass"),
+        ("Total: $12.50.", 12.5, "pass"),
+        ("1.250,00 €", 1250, "warn"),
+        ("1.250 €", 1.25, "warn"),
+        ("1.250 €", 1250, "warn"),
+        ("1.250 kg", 1.25, "pass"),
+        ("1.250,00 €", 999, "fail"),
+        ("1,23", 123, "fail"),
+    ],
+)
+def test_shown_reads_numbers_like_consistency(price: str, api: float, status: str) -> None:
+    found = check_shown([{"price": price}], call("/api/products/1", {"data": {"price": api}}))
+    assert found.status == status, found.message
+    assert ("can't tell" in found.message) == (status == "warn")
+
+
 def test_shown_detail_screen_and_field_mapping() -> None:
     detail = call("/api/products/1", PRODUCTS[0])
     mapped = {"Title": "name", "Cost": "price"}

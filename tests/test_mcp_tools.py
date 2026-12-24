@@ -482,7 +482,9 @@ async def test_check_consistency_compares_screen_api_and_database(project: Proje
     assert result["maps"] == ["Product list"]
     assert result["counts"] == {"pass": 1}
     [finding] = result["findings"]
-    assert finding["message"] == "Product list: Price: screen = API = database (2 values)"
+    assert finding["message"] == (
+        "Product list: Price: screen = API = database (2 values, currency not checked)"
+    )
     assert finding["evidence"] == ["api/001-get-api-products.json"]
     assert project.fake.reads == [False]
 

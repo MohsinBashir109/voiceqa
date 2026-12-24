@@ -8,6 +8,7 @@ database. These prove the API is consistent with itself and the screen, not that
 import json
 import math
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from decimal import Decimal
@@ -16,6 +17,7 @@ from typing import Any
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlsplit, urlunsplit
 
 from voiceqa.checks import Finding
+from voiceqa.checks.numbers import comma_decimal_reading, read_number
 
 CHECK = "api"
 ITEMS = ("items", "results", "data")
@@ -31,7 +33,7 @@ MAX_LISTED = 10
 Fetch = Callable[[str], Awaitable[Any]]
 
 _TOKEN = re.compile(r"\[([^\]]*)\]|([^.\[\]]+)")
-_NUMBER = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
+_NUMBER = re.compile(r"-?\d(?:[\d.,]*\d)?")
 
 
 class PathError(ValueError):
@@ -243,6 +245,7 @@ def check_shown(
         rows = [detail]
     by_match = {_text(_get(row, fields.get(match, match))): row for row in rows}
     misses: list[dict[str, Any]] = []
+    unclear: list[dict[str, Any]] = []
     for screen in shown:
         if match in screen:
             item = by_match.get(_text(screen[match]).strip())
@@ -255,12 +258,22 @@ def check_shown(
             if name == match:
                 continue
             api = _get(item, fields.get(name, name))
-            if not _agrees(str(text), api):
-                misses.append({match: screen.get(match), "field": name, "screen": text, "api": api})
+            agrees = _agrees(str(text), api)
+            if not agrees:
+                row = {match: screen.get(match), "field": name, "screen": text, "api": api}
+                (unclear if agrees is None else misses).append(row)
     where = _where(call)
     if misses:
         message = f"shown: {where}: {len(misses)} screen values disagree with the API"
-        return _fail(message, "screen matches API", misses[:MAX_LISTED], [call])
+        if unclear:
+            message += f", can't tell for {len(unclear)} more (dot and comma read two ways)"
+        return _fail(message, "screen matches API", (misses + unclear)[:MAX_LISTED], [call])
+    if unclear:
+        message = (
+            f"shown: {where}: can't tell for {len(unclear)} screen values: "
+            "dot and comma read two ways"
+        )
+        return _warn(message, "screen matches API", unclear[:MAX_LISTED], [call])
     return _pass(
         f"shown: {where}: {len(shown)} screen rows match the API", None, len(shown), [call]
     )
@@ -494,12 +507,26 @@ def _ordered(values: list[Any], key: Callable[[Any], Any], descending: bool) -> 
     return _first_break(values, key, descending) == -1
 
 
-def _agrees(screen: str, api: Any) -> bool:
+def _reads_as(text: str, amount: Decimal) -> bool:
+    try:
+        return read_number(text) == amount
+    except ValueError:
+        return False
+
+
+def _agrees(screen: str, api: Any) -> bool | None:
+    """Whether the screen text shows the API value; None when its number reads two ways."""
     if api is None:
         return screen.strip() in ("", "-")
     if isinstance(api, int | float) and not isinstance(api, bool):
         amount = Decimal(str(api))
-        return any(Decimal(n.replace(",", "")) == amount for n in _NUMBER.findall(screen))
+        numbers = _NUMBER.findall(screen)
+        usual = any(_reads_as(n, amount) for n in numbers)
+        two_ways = [other for n in numbers if (other := comma_decimal_reading(n)) is not None]
+        priced = any(unicodedata.category(ch) == "Sc" for ch in screen)
+        if (usual and priced and two_ways) or (not usual and amount in two_ways):
+            return None
+        return usual
     expected = _text(api).strip().casefold()
     return expected in " ".join(screen.split()).casefold()
 
@@ -533,6 +560,10 @@ def _pass(message: str, expected: Any, actual: Any, calls: Sequence[Any]) -> Fin
 
 def _fail(message: str, expected: Any, actual: Any, calls: Sequence[Any]) -> Finding:
     return Finding(CHECK, "fail", message, expected, actual, _evidence(calls))
+
+
+def _warn(message: str, expected: Any, actual: Any, calls: Sequence[Any]) -> Finding:
+    return Finding(CHECK, "warn", message, expected, actual, _evidence(calls))
 
 
 def _shape(call: Any, err: PathError, calls: Sequence[Any] | None = None) -> Finding:
